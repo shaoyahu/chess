@@ -44,12 +44,15 @@ import { DirectMessagePanel, type DmPeer } from '@/components/DirectMessagePanel
 import { Picker, type PickerOption } from '@/components/Picker';
 import { MATCH_TIME_ANY, TIME_CONTROLS, type TimeControlKey } from '@/lib/constants';
 import {
+  DIFFICULTY_BAND,
   DIFFICULTY_LABEL,
   DEFAULT_DIFFICULTY,
+  difficultyScore,
   type Color,
   type Difficulty,
   type RoomVisibility,
 } from '@/lib/types';
+import { DIFFICULTY_ORDER } from '@/lib/engine/difficulty';
 
 /** 开局方式 */
 type LobbyMode = 'menu' | 'quick' | 'ai' | 'create' | 'join';
@@ -65,11 +68,17 @@ const QUICK_TIME_OPTIONS: PickerOption<TimeControlKey | typeof MATCH_TIME_ANY>[]
   { value: MATCH_TIME_ANY, label: '任意' },
 ];
 
-const DIFFICULTY_OPTIONS: PickerOption<Difficulty>[] = [
-  { value: 'easy', label: DIFFICULTY_LABEL.easy, hint: '随手练练' },
-  { value: 'normal', label: DIFFICULTY_LABEL.normal, hint: '正常对局' },
-  { value: 'hard', label: DIFFICULTY_LABEL.hard, hint: '全力以赴' },
-];
+/**
+ * 人机对弈的难度选项。
+ *
+ * 标签 = 档位名 + 参考分，补充说明 = 棋力分段。
+ * 顺序直接取 `DIFFICULTY_ORDER`（弱 → 强），别在这里另排一份。
+ */
+const DIFFICULTY_OPTIONS: PickerOption<Difficulty>[] = DIFFICULTY_ORDER.map((d) => ({
+  value: d,
+  label: `${DIFFICULTY_LABEL[d]} · ${difficultyScore(d)}`,
+  hint: DIFFICULTY_BAND[d],
+}));
 
 /**
  * 人机对战时**玩家执什么颜色**。

@@ -31,7 +31,7 @@ export const clientMessageSchema = z.discriminatedUnion('t', [
     timeControl: z.string().max(16).optional(),
     withAI: z.boolean().optional(),
     /** AI 难度档（只在 withAI 时有意义） */
-    difficulty: z.enum(['easy', 'normal', 'hard']).optional(),
+    difficulty: z.enum(['newbie', 'easy', 'normal', 'advanced', 'hard']).optional(),
     /**
      * 人机对局时**玩家执什么颜色**。
      *

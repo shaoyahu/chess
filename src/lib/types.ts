@@ -1,4 +1,5 @@
 import type { Orientation, TimeControlKey } from './constants';
+import { refEloOf } from './engine/difficulty';
 
 /** 棋子颜色 */
 export type Color = 'w' | 'b';
@@ -35,14 +36,43 @@ export type PieceType = 'p' | 'n' | 'b' | 'r' | 'q' | 'k';
  *
  * 与搜索引擎里的 `Difficulty` 是同一个字符串联合（结构相同，类型可互换）。
  */
-export type Difficulty = 'easy' | 'normal' | 'hard';
+export type Difficulty = 'newbie' | 'easy' | 'normal' | 'advanced' | 'hard';
 
 /** 难度档的中文名（界面用） */
 export const DIFFICULTY_LABEL: Record<Difficulty, string> = {
+  newbie: '新手',
   easy: '简单',
   normal: '普通',
+  advanced: '进阶',
   hard: '困难',
 };
+
+/**
+ * 难度档的**棋力分段**（界面用）。
+ *
+ * 这是「玩家水平」的叫法，跟难度档名**刻意用两套词**：
+ * 一行里同时出现「新手」和「入门」才是信息，出现两个同义词就是废话。
+ */
+export const DIFFICULTY_BAND: Record<Difficulty, string> = {
+  newbie: '入门',
+  easy: '初级',
+  normal: '中级',
+  advanced: '高级',
+  hard: '大师',
+};
+
+/**
+ * 一档的棋力标注（如「≈1320分」）。
+ *
+ * 口径：Stockfish **公开的参考刻度**（上游在 60s+0.6s 下标定），
+ * 由技能档反解出来 —— 分数是**算出来的**，不是另抄一张表
+ * （抄表就会多一个能悄悄漂移的事实来源）。
+ *
+ * 所以标「≈」：我们每步只给 150~1200ms，实际棋力会低于这个参考值。
+ */
+export function difficultyScore(difficulty: Difficulty): string {
+  return `≈${refEloOf(difficulty)}分`;
+}
 
 /** 默认难度 */
 export const DEFAULT_DIFFICULTY: Difficulty = 'normal';

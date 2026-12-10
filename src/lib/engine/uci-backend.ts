@@ -13,7 +13,7 @@
 import { Chess, type Move } from 'chess.js';
 import { UciEngine, type UciBestMove, type UciEngineLike } from './uci';
 import { discoverEngineSource, type EngineSource } from './engine-source';
-import { eloOf, stockfishDepthOf, stockfishTimeMsOf, type Difficulty } from './difficulty';
+import { skillLevelOf, stockfishTimeMsOf, type Difficulty } from './difficulty';
 import type { AnalyzeOptions, AnalyzeResult, EngineMove } from './analysis';
 
 /** 默认每个引擎实例的哈希表大小（MB） */
@@ -92,8 +92,8 @@ export interface StockfishBackendOptions {
 export class StockfishBackend {
   private engine: UciEngineLike | null = null;
   private startPromise: Promise<void> | null = null;
-  private currentElo: number | null = null;
-  private currentLimit: boolean | null = null;
+  /** 当前下发给引擎的 Skill Level（null = 还没下过） */
+  private currentSkill: number | null = null;
 
   constructor(private readonly opts: StockfishBackendOptions = {}) {}
 
@@ -134,6 +134,16 @@ export class StockfishBackend {
       // （环境变量能覆盖，见 hashMbFromEnv / threadsFromEnv 的说明）
       engine.setOption('Threads', this.opts.threads ?? threadsFromEnv() ?? DEFAULT_THREADS);
       engine.setOption('Hash', this.opts.hashMb ?? hashMbFromEnv() ?? DEFAULT_HASH_MB);
+      /*
+       * 限强只用 **Skill Level**。
+       *
+       * `UCI_LimitStrength` 必须**一直关着** —— 官方文档写明
+       * 「This option overrides Skill Level」：它一旦打开就会把 Skill Level 吃掉，
+       * 难度就退回到「按 UCI_Elo 在候选池里挑」的老机制（做不出梯度，见 difficulty.ts）。
+       */
+      engine.setOption('UCI_LimitStrength', 'false');
+      engine.setOption('Skill Level', 19);
+      this.currentSkill = 19;
       this.engine = engine;
     })();
 
@@ -174,26 +184,27 @@ export class StockfishBackend {
     // 限强开关：辅助下棋要满血引擎（limitStrength: false），AI 对局按难度限强
     const wantLimit = opts.limitStrength !== false;
 
-    // 时间预算与深度上限。
+    // 时间预算与搜索方式。
     //
-    // **限强必须配深度** —— 这是实测出来的：Stockfish 的 UCI_LimitStrength / UCI_Elo
-    // 在浅搜下才明显咬得住（depth 6 + elo 1320 会走 d7c8r 这种明显偏弱的着法），
-    // 而 depth 20 + elo 1320 的着法和不带限强几乎一样（搜索精度把限强盖过去了）。
-    // 所以「限强」不能单独用，必须配一个随难度递增的深度上限。
+    // 限强靠 **Skill Level**，不靠深度：旧做法是「UCI_Elo + 浅深度」，
+    // 实测做不出梯度（1320 与 1900 两档几乎一样强），
+    // 因为限强是在深搜的候选池里挑「较弱的」，池子深了挑出来照样很强。
+    // Skill Level 会主动挑明显较差的着法，错得像人，而且不依赖深度。
     //
-    // 不限强时（辅助下棋）不给深度上限，让引擎在时间预算内搜到最深 —— 要的就是最强那档。
+    // **难度档不下发深度上限**：只给时间预算（`go movetime T`）。
+    //   - 加了深度上限 → 深度先到就提前返回，时间预算形同虚设（depth 4 只要几毫秒），
+    //     而且 AI 实际比标称分更弱，界面上的分数就跟真实状态对不上；
+    //   - 只给 movetime → 时间预算自己兜住病态局面，不需要深度上限。
+    //
+    // 不限强时（辅助下棋）同样是「只给时间」，让引擎在预算内搜到最深 —— 要的就是最强那档。
     const timeMs = opts.timeMs ?? (wantLimit ? stockfishTimeMsOf(difficulty) : 2000);
-    const depth = wantLimit ? (opts.depth ?? stockfishDepthOf(difficulty)) : opts.depth;
-    const wantElo = eloOf(difficulty);
-    if (this.currentLimit !== wantLimit) {
-      engine.setOption('UCI_LimitStrength', wantLimit ? 'true' : 'false');
-      this.currentLimit = wantLimit;
-      // 开关变了，Elo 必须重设（否则引擎可能保留旧的限强档）
-      this.currentElo = null;
-    }
-    if (wantLimit && this.currentElo !== wantElo) {
-      engine.setOption('UCI_Elo', wantElo);
-      this.currentElo = wantElo;
+    const depth = opts.depth;
+
+    // Skill Level 19 = 不做任何削弱（Stockfish 的满血档）。
+    const wantSkill = wantLimit ? skillLevelOf(difficulty) : 19;
+    if (this.currentSkill !== wantSkill) {
+      engine.setOption('Skill Level', wantSkill);
+      this.currentSkill = wantSkill;
     }
 
     let best: UciBestMove;
@@ -257,11 +268,11 @@ export class StockfishBackend {
       throw new StockfishUnavailableError('当前引擎后端不支持 MultiPV');
     }
 
-    // MultiPV 是全局选项，限强开关会污染分值 —— 一律用满血引擎。
-    if (this.currentLimit !== false) {
-      engine.setOption('UCI_LimitStrength', 'false');
-      this.currentLimit = false;
-      this.currentElo = null;
+    // MultiPV 的分值必须用**满血**引擎算：限强会污染分值（解说要讲「这手好在哪」，
+    // 分值被削弱过就没法比较了）。所以这里把 Skill Level 拉回 19（= 不削弱）。
+    if (this.currentSkill !== 19) {
+      engine.setOption('Skill Level', 19);
+      this.currentSkill = 19;
     }
 
     const rows = await engine.searchMulti({
@@ -271,6 +282,10 @@ export class StockfishBackend {
       ...(opts.clearHash ? { clearHash: true } : {}),
       ...(opts.timeMs !== undefined ? { timeMs: opts.timeMs } : {}),
     });
+
+    // MultiPV 是**全局**选项，会留在引擎上 —— 用完必须拨回 1，
+    // 否则之后的人机对局搜索会带着多候选跑，既费时又让着法变样。
+    engine.setOption('MultiPV', 1);
 
     const out: { move: EngineMove; scoreCp: number | null; mateIn: number | null; depth: number }[] = [];
     for (const row of rows) {
@@ -311,8 +326,7 @@ export class StockfishBackend {
       this.engine = null;
     }
     this.startPromise = null;
-    this.currentElo = null;
-    this.currentLimit = null;
+    this.currentSkill = null;
   }
 }
 

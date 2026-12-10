@@ -476,7 +476,7 @@ async function main(): Promise<void> {
     };
 
     /* ================================================================ */
-    /* U11：大厅的电脑难度是三档                                       */
+    /* U11：大厅的电脑难度是五档，每档带分段和参考分                     */
     /* ================================================================ */
     await cdp.send('Page.navigate', { url: APP_URL });
     await waitForExpr(`document.readyState === 'complete'`, '首页加载');
@@ -503,7 +503,7 @@ async function main(): Promise<void> {
     await clickText('button', '人机对弈', '「人机对弈」按钮');
     await waitForExpr(`!!document.querySelector('#ai-diff')`, '难度下拉');
 
-    await step('U11', '电脑难度是三档（easy/normal/hard，默认 normal）', async () => {
+    await step('U11', '电脑难度是五档（新手/简单/普通/进阶/困难，默认普通），每档带分段和参考分', async () => {
       // 难度是自绘下拉（Picker），不是原生 <select>：展开后读选项的 data-value
       await evaluate(`
         (() => {
@@ -517,21 +517,41 @@ async function main(): Promise<void> {
         `document.querySelectorAll('.picker-menu [role="option"]').length > 0`,
         '难度选项列表',
       );
-      const diffOptions = await evaluate<{ values: string[]; value: string }>(
+      const diffOptions = await evaluate<{
+        values: string[];
+        labels: string[];
+        hints: string[];
+        value: string;
+      }>(
         `(() => {
           const opts = [...document.querySelectorAll('.picker-menu [role="option"]')];
           return {
             values: opts.map((o) => o.getAttribute('data-value') || ''),
+            labels: opts.map((o) => (o.querySelector('.picker-option-label')?.textContent || '').trim()),
+            hints: opts.map((o) => (o.querySelector('.picker-option-hint')?.textContent || '').trim()),
             value: document.querySelector('#ai-diff')?.getAttribute('data-value') || '',
           };
         })()`,
       );
+      const wantValues = ['newbie', 'easy', 'normal', 'advanced', 'hard'];
+      const wantHints = ['入门', '初级', '中级', '高级', '大师'];
       verdict(
-        diffOptions.values.length === 3 &&
-          ['easy', 'normal', 'hard'].every((v) => diffOptions.values.includes(v)) &&
+        diffOptions.values.length === 5 &&
+          wantValues.every((v, i) => diffOptions.values[i] === v) &&
           diffOptions.value === 'normal',
-        'U11 电脑难度是三档（easy/normal/hard，默认 normal）',
+        'U11 电脑难度是五档（newbie/easy/normal/advanced/hard，默认 normal）',
         `实际选项：${JSON.stringify(diffOptions.values)}，默认值：${diffOptions.value}`,
+      );
+      verdict(
+        // 每档标签必须带参考分（如「新手 · ≈1320分」），玩家才知道对面什么水平
+        diffOptions.labels.length === 5 && diffOptions.labels.every((l) => /≈\d+分/.test(l)),
+        'U11 每个难度选项都带参考分（≈NNN分）',
+        `实际标签：${JSON.stringify(diffOptions.labels)}`,
+      );
+      verdict(
+        diffOptions.hints.length === 5 && wantHints.every((h, i) => diffOptions.hints[i] === h),
+        'U11 每个难度选项都带棋力分段（入门/初级/中级/高级/大师）',
+        `实际分段：${JSON.stringify(diffOptions.hints)}`,
       );
     });
 
@@ -596,6 +616,23 @@ async function main(): Promise<void> {
       () => undefined,
     );
     await sleep(500);
+
+    /* ================================================================ */
+    /* U21：局内电脑徽章带分段和参考分                                  */
+    /* ================================================================ */
+    await step('U21', '局内电脑徽章显示「电脑 · 分段 · ≈参考分」（与大厅选的那一档一致）', async () => {
+      const badge = await evaluate<string>(
+        `[...document.querySelectorAll('.player-row .badge')]
+          .map((b) => (b.textContent || '').trim())
+          .find((t) => t.startsWith('电脑')) || ''`,
+      );
+      // 上面选的是「困难」档 → 分段「大师」；参考分是算出来的，用正则只校验形状
+      verdict(
+        /电脑\s*·\s*大师\s*·\s*≈\d+分/.test(badge),
+        'U21 局内电脑徽章显示分段与参考分',
+        `实际徽章：${JSON.stringify(badge)}`,
+      );
+    });
 
     /* ================================================================ */
     /* U1：顶栏齿轮 + 点开就是设置弹窗                                 */

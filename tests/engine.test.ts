@@ -7,7 +7,7 @@
  *  3. 时间预算被遵守
  *  4. EnginePool 能返回合法着法（会真的起子进程）
  *  5. 无着可走的局面（将死 / 逼和）返回 null
- *  6. easy / normal / hard 三档都能返回合法着法
+ *  6. 五档难度都能返回合法着法，阶梯参数严格递增
  *  7. 走法生成与 chess.js 对拍（perft）——保证引擎的棋规和裁判一致
  */
 import { describe, it, expect } from 'vitest';
@@ -17,6 +17,12 @@ import {
   analyzePositionDetailed,
   defaultTimeMs,
 } from '../src/lib/engine/analysis';
+import {
+  DIFFICULTY_ORDER,
+  DIFFICULTY_TUNING,
+  refEloOf,
+  skillLevelToRefElo,
+} from '../src/lib/engine/difficulty';
 import { EnginePool, createEnginePool } from '../src/server/engine-pool';
 import { perft, perftDivide, verifyIncrementalHash } from '../src/lib/engine/search';
 
@@ -109,18 +115,42 @@ describe('analyzePosition', () => {
     expect(analyzePosition(START_FEN, 'b', { difficulty: 'normal' })).toBeNull();
   });
 
-  it('easy / normal / hard 三档都能返回合法着法', () => {
-    for (const difficulty of ['easy', 'normal', 'hard'] as const) {
+  it('五档难度都能返回合法着法', () => {
+    for (const difficulty of DIFFICULTY_ORDER) {
       const move = analyzePosition(START_FEN, 'w', { difficulty, timeMs: 150 });
       expect(move, difficulty).not.toBeNull();
       expect(isLegal(START_FEN, move!), difficulty).toBe(true);
     }
   });
 
-  it('defaultTimeMs 返回三档各自的默认预算', () => {
-    expect(defaultTimeMs('easy')).toBeGreaterThan(0);
-    expect(defaultTimeMs('normal')).toBeGreaterThan(defaultTimeMs('easy'));
-    expect(defaultTimeMs('hard')).toBeGreaterThan(defaultTimeMs('normal'));
+  it('defaultTimeMs 返回五档各自的默认预算（弱 → 强严格递增）', () => {
+    const times = DIFFICULTY_ORDER.map((d) => defaultTimeMs(d));
+    expect(times[0]).toBeGreaterThan(0);
+    times.forEach((t, i) => {
+      if (i > 0) expect(t).toBeGreaterThan(times[i - 1]!);
+    });
+  });
+
+  it('五档的技能档 / 时间预算 / 参考分都严格递增（阶梯不会写歪）', () => {
+    const skills = DIFFICULTY_ORDER.map((d) => DIFFICULTY_TUNING[d].skill);
+    const times = DIFFICULTY_ORDER.map((d) => DIFFICULTY_TUNING[d].timeMs);
+    const elos = DIFFICULTY_ORDER.map((d) => refEloOf(d));
+    const increasing = (xs: number[]): boolean => xs.every((v, i) => i === 0 || v > xs[i - 1]!);
+    expect(increasing(skills)).toBe(true);
+    expect(increasing(times)).toBe(true);
+    expect(increasing(elos)).toBe(true);
+  });
+
+  it('参考分就是 Stockfish 公开刻度（不是另抄的一张表）', () => {
+    expect(skillLevelToRefElo(0)).toBe(1320);
+    expect(skillLevelToRefElo(3)).toBe(1729);
+    expect(skillLevelToRefElo(16)).toBe(3099);
+    // 界面上显示的分数必须等于从技能档算出来的那个
+    expect(refEloOf('newbie')).toBe(skillLevelToRefElo(DIFFICULTY_TUNING.newbie.skill));
+  });
+
+  it('最弱档贴着 Stockfish 的官方下限（Skill Level 0），没有第二套限强机制', () => {
+    expect(DIFFICULTY_TUNING.newbie.skill).toBe(0);
   });
 
   it('能给出搜索统计信息（深度 / 节点数 / 耗时）', () => {

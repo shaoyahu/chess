@@ -59,7 +59,13 @@ import { getBoardTheme } from '@/lib/board-themes';
 import { playSound, resumeAudio } from '@/lib/sound';
 import { buildPgn, pairMoves } from '@/lib/pgn';
 import { isRuleEnd } from '@/lib/takeback';
-import type { Color, PieceType } from '@/lib/types';
+import {
+  DEFAULT_DIFFICULTY,
+  DIFFICULTY_BAND,
+  difficultyScore,
+  type Color,
+  type PieceType,
+} from '@/lib/types';
 
 // 3D 依赖 three.js，按需加载，避免大厅首屏变慢
 const Board3D = dynamic(() => import('@/components/Board3D').then((m) => m.Board3D), {
@@ -1306,7 +1312,17 @@ export default function RoomPage() {
               {seat?.name ??
                 (roomState.pending && color === bottomColor ? roomState.pending.name : '等待玩家…')}
             </span>
-            {seat?.isAI && <span className="badge">电脑</span>}
+            {/*
+              电脑徽章 —— 连**分段和参考分**一起显示：
+              玩家下棋全程知道对面是什么水平，才好判断自己该不该换档。
+              文案与大厅的难度选项共用同一张表（见 types.ts），两处不会写歪。
+            */}
+            {seat?.isAI && (
+              <span className="badge">
+                电脑 · {DIFFICULTY_BAND[roomState.difficulty ?? DEFAULT_DIFFICULTY]} ·{' '}
+                {difficultyScore(roomState.difficulty ?? DEFAULT_DIFFICULTY)}
+              </span>
+            )}
             {/*
              * 待抽签的标记 —— 黑白还没定，所以这一行**不是**白方或黑方，
              * 只是「人在这局里」。

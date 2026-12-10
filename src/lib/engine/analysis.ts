@@ -49,16 +49,27 @@ export interface AnalyzeOptions {
   /**
    * 搜索深度上限（**只对 Stockfish 后端有意义**）。
    *
-   * 不传就按难度取 stockfishDepthOf(difficulty)。
-   * 注意：限强（limitStrength=true）必须配深度才生效，原因见 difficulty.ts 的说明。
+   * 难度档**不传** —— 难度只由 Skill Level + 时间预算决定（见 difficulty.ts）。
+   * 真要传深度会出事：深度先到就提前返回，时间预算形同虚设，
+   * 而且 AI 会比标称分更弱，界面上的分数就跟真实状态对不上。
    */
   depth?: number;
 }
 
-/** easy 档故意走「不是最佳但合法」的着法的概率 */
-const EASY_BLUNDER_RATE = 0.4;
+/**
+ * 各档**故意走「不是最佳但合法」的着法**的概率。
+ *
+ * 只有 builtin 引擎（没有 Stockfish 时的兜底）走这条路 ——
+ * Stockfish 那边由 Skill Level 负责「像人地犯错」，机制不重复。
+ *
+ * 越弱的档越容易犯傻：新手档六成，初级档三成半。
+ */
+const BLUNDER_RATE: Partial<Record<Difficulty, number>> = {
+  newbie: 0.6,
+  easy: 0.35,
+};
 
-/** easy 档只在「排好序的前几着」里挑次优解 */
+/** 只在「排好序的前几着」里挑次优解 */
 const EASY_POOL = 5;
 
 /**
@@ -128,18 +139,19 @@ export function analyzePositionDetailed(
   const outcome: SearchOutcome = searchPosition(fen, {
     timeMs,
     maxDepth: maxDepthOf(difficulty),
-    // easy 档要靠 outcome.moves 的排序挑「次优着法」，
+    // 会故意走次优的档要靠 outcome.moves 的排序挑「次优着法」，
     // 所以根节点必须给出精确可比分值（PVS 的界值排序会挑错着法）。
-    exactRootScores: difficulty === 'easy',
+    exactRootScores: BLUNDER_RATE[difficulty] !== undefined,
   });
 
   const best = outcome.best;
   let chosen = best;
-  if (best && difficulty === 'easy' && outcome.moves.length > 1) {
-    // easy 档：有机会故意走一步「不是最佳但合法」的着法。
+  const blunderRate = BLUNDER_RATE[difficulty];
+  if (best && blunderRate !== undefined && outcome.moves.length > 1) {
+    // 有机会故意走一步「不是最佳但合法」的着法。
     // 但两种情况不作弊：已经能绝杀的时候必须绝杀；候选着法会让对手立刻绝杀时跳过。
     const bestIsMate = isCheckmateAfter(game, best);
-    if (!bestIsMate && Math.random() < EASY_BLUNDER_RATE) {
+    if (!bestIsMate && Math.random() < blunderRate) {
       const weaker = pickWeakerMove(game, outcome.moves);
       if (weaker) chosen = weaker;
     }

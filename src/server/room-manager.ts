@@ -900,7 +900,9 @@ export class RoomManager {
       clock: { ...snapshot.clock, running: false, lastTickAt: now },
       chat: (snapshot.chat ?? []).map((m) => ({ ...m })),
       rematchVotes: [...(snapshot.rematchVotes ?? [])],
-      difficulty: snapshot.difficulty,
+      // 旧存档里可能没有难度字段（或者是很早的三档写法）——
+      // 缺省回落到默认档，别让界面渲染出 undefined。
+      difficulty: snapshot.difficulty ?? DEFAULT_DIFFICULTY,
       visibility: snapshot.visibility,
       createdAt: snapshot.createdAt,
       updatedAt: snapshot.updatedAt,

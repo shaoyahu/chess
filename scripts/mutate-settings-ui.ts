@@ -229,6 +229,54 @@ const MUTATIONS: Mutation[] = [
   },
   {
     /*
+     * 【十一之二】难度选项不再显示参考分。
+     *
+     * 玩家就不知道对面是什么水平了 —— 这正是这一轮加分数要解决的问题，
+     * 所以「分数没了」必须被抓到（不然门禁只断言了档位数，界面可以悄悄退回去）。
+     */
+    name: '【十一之二】难度选项不再显示参考分',
+    file: 'src/app/page.tsx',
+    from: 'label: `${DIFFICULTY_LABEL[d]} · ${difficultyScore(d)}`,',
+    to: 'label: `${DIFFICULTY_LABEL[d]}`,',
+    expect: 'U11',
+  },
+  {
+    /*
+     * 【十一之三】难度少一档（只剩四档）。
+     *
+     * 档位是这轮需求的核心（五档），少一档必须被抓到。
+     */
+    name: '【十一之三】难度少一档（只剩四档）',
+    file: 'src/lib/engine/difficulty.ts',
+    from: `export const DIFFICULTY_ORDER: readonly Difficulty[] = [
+  'newbie',
+  'easy',
+  'normal',
+  'advanced',
+  'hard',
+];`,
+    to: `export const DIFFICULTY_ORDER: readonly Difficulty[] = [
+  'newbie',
+  'easy',
+  'normal',
+  'hard',
+];`,
+    expect: 'U11',
+  },
+  {
+    /*
+     * 【二十一】局内电脑徽章不显示分段与参考分。
+     *
+     * 大厅显示了分数、局内却不显示 = 玩家下棋时不知道对面什么水平。
+     */
+    name: '【二十四】局内电脑徽章不显示分段与参考分',
+    file: 'src/app/room/[code]/page.tsx',
+    from: '电脑 · {DIFFICULTY_BAND[roomState.difficulty ?? DEFAULT_DIFFICULTY]} ·{\' \'}\n                {difficultyScore(roomState.difficulty ?? DEFAULT_DIFFICULTY)}',
+    to: '电脑',
+    expect: 'U21',
+  },
+  {
+    /*
      * 【十三】服务端进房失败不再回错误消息（只回 toast）。
      *
      * 目标串跟着代码更新过：进房失败现在走 `rejectJoin()`，

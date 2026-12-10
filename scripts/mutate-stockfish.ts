@@ -88,10 +88,14 @@ const MUTATIONS: Mutation[] = [
       ),
   },
   {
-    // 难度 → Elo 的映射写错
-    name: 'M6 easy 档的 Elo 映射写错（1320 → 2400）',
+    // 难度档的 Skill Level 映射写错：最弱档被写成最强档，难度梯度整个倒过来
+    name: 'M6 难度档的 Skill Level 映射写错（newbie 被写成最强档）',
     file: 'difficulty',
-    apply: (src) => src.replace('  easy: 1320,', '  easy: 2400,'),
+    apply: (src) =>
+      src.replace(
+        '  newbie: { skill: 0, timeMs: 150 },',
+        '  newbie: { skill: 16, timeMs: 150 },',
+      ),
   },
   {
     // 不再优先用系统引擎，一律退回 npm 包
@@ -116,14 +120,13 @@ const MUTATIONS: Mutation[] = [
     apply: (src) => src.replace("const backend = req.backend ?? 'auto';", "const backend = 'builtin';"),
   },
   {
-    // 限强时不下发深度：退化成 go movetime，Stockfish 的限强形同虚设
-    // （实测：限强只在 go depth 下咬得住，go movetime 下与不限强几乎同着法）
-    name: 'M10 限强时不下发深度（限强退化成 go movetime 而失效）',
+    // 难度档不下发时间预算：引擎会用默认的 1 秒，弱档也要想一秒
+    name: 'M10 难度档不下发时间预算（弱档也在满血思考）',
     file: 'backend',
     apply: (src) =>
       src.replace(
-        'const depth = wantLimit ? (opts.depth ?? stockfishDepthOf(difficulty)) : opts.depth;',
-        'const depth = opts.depth;',
+        'const timeMs = opts.timeMs ?? (wantLimit ? stockfishTimeMsOf(difficulty) : 2000);',
+        'const timeMs = opts.timeMs ?? 2000;',
       ),
   },
   {
@@ -144,13 +147,45 @@ const MUTATIONS: Mutation[] = [
     apply: (src) => src.replace('if (isNpmShim(full)) continue;', 'if (false && isNpmShim(full)) continue;'),
   },
   {
-    // 深度上限写死：所有档位都被压到 easy 的深度，难度区分度消失
-    name: 'M11 深度上限写死成 6（所有档位都是浅搜）',
+    // 难度档又加回深度上限：时间预算形同虚设（深度先到就返回），
+    // 而且 AI 实际比标称分更弱 → 界面上的分数跟真实状态对不上
+    name: 'M11 难度档又加回深度上限（时间预算形同虚设）',
     file: 'backend',
     apply: (src) =>
       src.replace(
-        'const depth = wantLimit ? (opts.depth ?? stockfishDepthOf(difficulty)) : opts.depth;',
-        'const depth = wantLimit ? (opts.depth ?? 6) : opts.depth;',
+        'const depth = opts.depth;',
+        'const depth = opts.depth ?? 6;',
+      ),
+  },
+  {
+    // Skill Level 没下发：所有档位都是满血引擎，难度完全消失
+    name: 'M14 Skill Level 没下发（所有档位都是满血）',
+    file: 'backend',
+    apply: (src) =>
+      src.replace(
+        "engine.setOption('Skill Level', wantSkill);",
+        "engine.setOption('Skill Level', 19);",
+      ),
+  },
+  {
+    // 打开 UCI_LimitStrength：官方文档说它会**覆盖** Skill Level，
+    // 于是限强档又退回「按 UCI_Elo 在候选池里挑」的老机制（做不出梯度）
+    name: 'M15 打开 UCI_LimitStrength（覆盖掉 Skill Level）',
+    file: 'backend',
+    apply: (src) =>
+      src.replace(
+        "engine.setOption('UCI_LimitStrength', 'false');",
+        "engine.setOption('UCI_LimitStrength', 'true');",
+      ),
+  },
+  {
+    // 参考分的反解公式被改坏：界面上显示的分数不再是 Stockfish 公开刻度
+    name: 'M16 参考分的反解公式被改坏（skill 0 不再对应 1320）',
+    file: 'difficulty',
+    apply: (src) =>
+      src.replace(
+        'const e = (elo - 1320) / (3190 - 1320);',
+        'const e = (elo - 1500) / (3190 - 1320);',
       ),
   },
 ];

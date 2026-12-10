@@ -62,7 +62,8 @@
     "mutate:connection-state": "tsx scripts/mutate-connection-state.ts",
     "mutate:color-draw": "tsx scripts/mutate-color-draw.ts",
     "mutate:engine": "tsx scripts/mutate-engine-tactics.ts",
-    "mutate:stockfish": "tsx scripts/mutate-stockfish.ts"
+    "mutate:stockfish": "tsx scripts/mutate-stockfish.ts",
+    "calibrate:difficulty": "tsx scripts/calibrate-difficulty.ts"
   },
   "dependencies": {
     "@react-three/drei": "^9.122.0",
