@@ -80,6 +80,16 @@ export const DIFFICULTY_TUNING: Record<Difficulty, DifficultyTuning> = {
 };
 
 /**
+ * Stockfish 的**满血技能档**。
+ *
+ * **20 才是「完全不削弱」** —— 引擎选项的默认值就是 20（实测 `uci` 输出：
+ * `option name Skill Level type spin default 20 min 0 max 20`）。
+ * 19 其实是 3190 那一档（离满血还差一截），拿它当"满血"会让辅助下棋的推荐
+ * 稍微弱于最强着法 —— 辅助下棋要的就是最强那档，所以这里必须是 20。
+ */
+export const FULL_POWER_SKILL = 20;
+
+/**
  * builtin 引擎（没有 Stockfish 时的兜底）各档的深度上限。
  *
  * builtin 是自研引擎，没有 Skill Level 那套机制，

@@ -13,7 +13,7 @@
 import { Chess, type Move } from 'chess.js';
 import { UciEngine, type UciBestMove, type UciEngineLike } from './uci';
 import { discoverEngineSource, type EngineSource } from './engine-source';
-import { skillLevelOf, stockfishTimeMsOf, type Difficulty } from './difficulty';
+import { FULL_POWER_SKILL, skillLevelOf, stockfishTimeMsOf, type Difficulty } from './difficulty';
 import type { AnalyzeOptions, AnalyzeResult, EngineMove } from './analysis';
 
 /** 默认每个引擎实例的哈希表大小（MB） */
@@ -108,6 +108,16 @@ export class StockfishBackend {
   }
 
   /**
+   * 当前**实际下发到引擎**的 Skill Level（没启动过就是 null）。
+   *
+   * 只读诊断出口：门禁要能断言「记录里的档位 == 引擎真实档位」——
+   * 记录写死成 19 而引擎其实在 20 这种漂移，靠肉眼看代码是看不出来的。
+   */
+  get skillLevel(): number | null {
+    return this.currentSkill;
+  }
+
+  /**
    * 启动引擎（幂等）。
    * @throws StockfishUnavailableError 找不到引擎或启动失败
    */
@@ -142,8 +152,8 @@ export class StockfishBackend {
        * 难度就退回到「按 UCI_Elo 在候选池里挑」的老机制（做不出梯度，见 difficulty.ts）。
        */
       engine.setOption('UCI_LimitStrength', 'false');
-      engine.setOption('Skill Level', 19);
-      this.currentSkill = 19;
+      engine.setOption('Skill Level', FULL_POWER_SKILL);
+      this.currentSkill = FULL_POWER_SKILL;
       this.engine = engine;
     })();
 
@@ -200,8 +210,8 @@ export class StockfishBackend {
     const timeMs = opts.timeMs ?? (wantLimit ? stockfishTimeMsOf(difficulty) : 2000);
     const depth = opts.depth;
 
-    // Skill Level 19 = 不做任何削弱（Stockfish 的满血档）。
-    const wantSkill = wantLimit ? skillLevelOf(difficulty) : 19;
+    // 满血档用 FULL_POWER_SKILL（20 = 完全不削弱；19 其实是 3190 那一档，差一点）。
+    const wantSkill = wantLimit ? skillLevelOf(difficulty) : FULL_POWER_SKILL;
     if (this.currentSkill !== wantSkill) {
       engine.setOption('Skill Level', wantSkill);
       this.currentSkill = wantSkill;
@@ -269,10 +279,10 @@ export class StockfishBackend {
     }
 
     // MultiPV 的分值必须用**满血**引擎算：限强会污染分值（解说要讲「这手好在哪」，
-    // 分值被削弱过就没法比较了）。所以这里把 Skill Level 拉回 19（= 不削弱）。
-    if (this.currentSkill !== 19) {
-      engine.setOption('Skill Level', 19);
-      this.currentSkill = 19;
+    // 分值被削弱过就没法比较了）。所以这里把 Skill Level 拉回满血档。
+    if (this.currentSkill !== FULL_POWER_SKILL) {
+      engine.setOption('Skill Level', FULL_POWER_SKILL);
+      this.currentSkill = FULL_POWER_SKILL;
     }
 
     const rows = await engine.searchMulti({

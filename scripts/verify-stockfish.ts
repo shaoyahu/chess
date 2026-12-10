@@ -24,6 +24,7 @@ import {
   isMateInfoLine,
   findSystemStockfish,
   type UciBestMove,
+  type UciCandidate,
   type UciEngineLike,
   type UciSearchOptions,
 } from '../src/lib/engine/uci';
@@ -32,6 +33,7 @@ import { StockfishBackend, StockfishUnavailableError } from '../src/lib/engine/u
 import {
   DIFFICULTY_ORDER,
   DIFFICULTY_TUNING,
+  FULL_POWER_SKILL,
   refEloOf,
   skillLevelToRefElo,
 } from '../src/lib/engine/difficulty';
@@ -112,6 +114,13 @@ function makeFakeEngine(rec: EngineRecorder): UciEngineLike {
         depth: opts.depth ?? 10,
         nodes: 1000,
       };
+    },
+    async searchMulti(opts: UciSearchOptions): Promise<UciCandidate[]> {
+      rec.searches.push(opts);
+      return [
+        { uci: 'e2e4', from: 'e2', to: 'e4', scoreCp: 12, scoreMate: null, depth: 10 },
+        { uci: 'd2d4', from: 'd2', to: 'd4', scoreCp: 8, scoreMate: null, depth: 10 },
+      ];
     },
     setOption(name: string, value: string | number): void {
       rec.options.push([name, value]);
@@ -394,6 +403,13 @@ async function main(): Promise<void> {
       DIFFICULTY_TUNING.newbie.skill === 0,
       `newbie.skill=${DIFFICULTY_TUNING.newbie.skill}`,
     );
+    check(
+      'S6',
+      // 引擎选项的默认值是 20（完全不削弱）；19 其实是 3190 那一档，不是满血。
+      '满血技能档是 20（辅助下棋要最强那档）',
+      FULL_POWER_SKILL === 20,
+      `FULL_POWER_SKILL=${FULL_POWER_SKILL}`,
+    );
   }
 
   // ---------- S7：限强参数真的下到了引擎（假引擎，确定性） ----------
@@ -456,8 +472,8 @@ async function main(): Promise<void> {
       const search = rec.searches[0];
       check(
         'S8',
-        'limitStrength=false 时 Skill Level 拉回 19（满血，不做任何削弱）',
-        lastOption(rec, 'Skill Level') === 19,
+        'limitStrength=false 时 Skill Level 拉回满血档（20 = 完全不削弱）',
+        lastOption(rec, 'Skill Level') === 20,
         `Skill Level=${String(lastOption(rec, 'Skill Level'))}`,
       );
       check(
@@ -472,8 +488,82 @@ async function main(): Promise<void> {
         search?.depth === undefined && search?.timeMs === 2000,
         `depth=${String(search?.depth)} timeMs=${String(search?.timeMs)}`,
       );
+      check(
+        'S8',
+        // 记录里的档位必须和引擎真实档位一致：写死成 19 而引擎其实在 20 这种漂移，
+        // 会让后面「要不要重新下发」的判断失准（可能跳过必要的恢复）。
+        '引擎记录的档位就是实际下发的满血档（记录与真实状态不许漂移）',
+        backend.skillLevel === FULL_POWER_SKILL,
+        `记录档位=${String(backend.skillLevel)}`,
+      );
     } catch (err) {
       check('S8', '满血引擎参数', false, err instanceof Error ? err.message : String(err));
+    } finally {
+      backend.close();
+    }
+  }
+
+  // ---------- S8c：引擎一启动，档位就必须是满血且记录准确 ----------
+  {
+    const rec: EngineRecorder = { options: [], searches: [] };
+    const backend = new StockfishBackend({ source, engineFactory: () => makeFakeEngine(rec) });
+    try {
+      await backend.start();
+      check(
+        'S8',
+        '引擎启动后实际下发的是满血档',
+        lastOption(rec, 'Skill Level') === FULL_POWER_SKILL,
+        `最后下发的 Skill Level=${String(lastOption(rec, 'Skill Level'))}`,
+      );
+      check(
+        'S8',
+        // 记录写成 19 而引擎其实在 20 → 后面「要不要重新下发」的判断会失准
+        '引擎启动后记录的档位与真实档位一致（不许漂移）',
+        backend.skillLevel === FULL_POWER_SKILL,
+        `记录档位=${String(backend.skillLevel)}`,
+      );
+    } catch (err) {
+      check('S8', '启动后的档位校验', false, err instanceof Error ? err.message : String(err));
+    } finally {
+      backend.close();
+    }
+  }
+
+  // ---------- S8b：MultiPV 的分值必须用满血引擎算 ----------
+  {
+    const rec: EngineRecorder = { options: [], searches: [] };
+    const backend = new StockfishBackend({ source, engineFactory: () => makeFakeEngine(rec) });
+    try {
+      // 先用 easy 档跑一次，把引擎压到弱档
+      await backend.analyze(START_FEN, 'w', { difficulty: 'easy' });
+      check(
+        'S8',
+        'easy 档搜索后引擎档位确实是 easy 对应的 skill',
+        backend.skillLevel === DIFFICULTY_TUNING.easy.skill,
+        `记录档位=${String(backend.skillLevel)}`,
+      );
+      // 再走 MultiPV（解说要比较候选着法的分值）→ 必须拉回满血
+      const rows = await backend.analyzeMulti(START_FEN, 'w', { depth: 10, multiPv: 2 });
+      check(
+        'S8',
+        'MultiPV 前把 Skill Level 拉回满血档（分值不许被限强污染）',
+        lastOption(rec, 'Skill Level') === FULL_POWER_SKILL && backend.skillLevel === FULL_POWER_SKILL,
+        `最后下发的 Skill Level=${String(lastOption(rec, 'Skill Level'))} 记录档位=${String(backend.skillLevel)}`,
+      );
+      check(
+        'S8',
+        'MultiPV 用完把 MultiPV 拨回 1（否则之后的人机搜索会带着多候选跑）',
+        lastOption(rec, 'MultiPV') === 1,
+        `MultiPV=${String(lastOption(rec, 'MultiPV'))}`,
+      );
+      check(
+        'S8',
+        'MultiPV 返回了候选着法',
+        rows.length > 0,
+        `rows=${rows.length}`,
+      );
+    } catch (err) {
+      check('S8', 'MultiPV 满血校验', false, err instanceof Error ? err.message : String(err));
     } finally {
       backend.close();
     }

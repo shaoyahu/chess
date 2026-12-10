@@ -164,7 +164,7 @@ const MUTATIONS: Mutation[] = [
     apply: (src) =>
       src.replace(
         "engine.setOption('Skill Level', wantSkill);",
-        "engine.setOption('Skill Level', 19);",
+        "engine.setOption('Skill Level', 20);",
       ),
   },
   {
@@ -186,6 +186,37 @@ const MUTATIONS: Mutation[] = [
       src.replace(
         'const e = (elo - 1320) / (3190 - 1320);',
         'const e = (elo - 1500) / (3190 - 1320);',
+      ),
+  },
+  {
+    // 满血技能档写成 19：辅助下棋的推荐会弱于最强着法（19 其实是 3190 那一档）
+    name: 'M17 满血技能档写成 19（辅助下棋不是最强那档）',
+    file: 'difficulty',
+    apply: (src) =>
+      src.replace(
+        'export const FULL_POWER_SKILL = 20;',
+        'export const FULL_POWER_SKILL = 19;',
+      ),
+  },
+  {
+    // MultiPV 之前不再把引擎拉回满血：解说用的分值被限强污染，
+    // 「这手好在哪」的比较就是拿弱档分值在比
+    name: 'M18 MultiPV 前不再拉回满血档（分值被限强污染）',
+    file: 'backend',
+    apply: (src) =>
+      src.replace(
+        'if (this.currentSkill !== FULL_POWER_SKILL) {',
+        'if (false) {',
+      ),
+  },
+  {
+    // 启动时把记录里的档位写死成 19：引擎实际在 20，但记录说 19 —— 漂移
+    name: 'M19 启动时记录的档位写死 19（记录与真实档位漂移）',
+    file: 'backend',
+    apply: (src) =>
+      src.replace(
+        'engine.setOption(\'Skill Level\', FULL_POWER_SKILL);\n      this.currentSkill = FULL_POWER_SKILL;\n      this.engine = engine;',
+        'engine.setOption(\'Skill Level\', FULL_POWER_SKILL);\n      this.currentSkill = 19;\n      this.engine = engine;',
       ),
   },
 ];
