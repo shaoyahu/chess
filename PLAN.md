@@ -3958,6 +3958,33 @@ D13 的「冷却过后还能再发」这一条不能省：
 > 这两条正是「变异测试存在的意义」：没有它，这两条变异会一直「绿」，
 > 而它们守着的机制（变着丢弃、导入起点）**其实没人验**。
 
+#### AO.7 部署记录（2026-12-10，已上线）
+
+| 位置 | 做了什么 |
+| --- | --- |
+| GitHub | commit `c4eb2c3`（`feat(棋谱导入): 新增 /import 导入页`）→ 已推 `origin/main` |
+| Vercel | `npx --yes vercel@latest --prod --yes` → <https://lan-chess.vercel.app>；构建里多了静态路由 `/import`（5.1 kB），仍是「页面在 Vercel、实时服务在自己那台机器」那套混合部署 |
+| 服务器 | `git pull --ff-only` 到 `c4eb2c3`；**没有重启** `lan-chess-ws` |
+
+**为什么服务器不重启**：这次改动只碰了**前端页面 + 复盘逻辑 + 解析器**，
+`src/server/*`、`src/lib/protocol.ts`、`server-ws.ts` **一个字没动** ——
+WS 协议没变，跑着的进程和新的代码在这条路上是等价的。
+重启只会白白断掉别人正在下的棋（那台机器上还有 4 个别的站点）。
+**除非改了协议，否则「pull 完不重启」就是对的**（见 docs/deploy.md §17.11）。
+
+**线上验收（真浏览器，不是脚本）**：
+
+1. `https://lan-chess.vercel.app/import` 打开 → 标题「棋谱导入」；
+2. 粘一份 PGN（10 手）→ 点「导入」→ 手数读数 `0 / 10`，左栏棋谱列出 5 回合；
+3. 点「下一步」→ 棋盘走出 e2-e4 并画出橙色箭头，棋谱里当前手 `e4` 高亮，读数 `1 / 10`；
+4. 大厅：顶栏「已连接，在线 0 人」（`NEXT_PUBLIC_WS_URL` 仍指对），
+   入口行是「教学练习 | 棋谱导入」。
+
+> 顺带记一个**凭证**上的坑：`~/Library/Application Support/com.vercel.cli/auth.json`
+> 里那个 token 调 `api.vercel.com/v2/user` 会回 **`invalidToken`**（已失效），
+> 但 `vercel whoami` 照样报得出账号 —— **别拿手工 curl 的 403 就断定「没登录」**，
+> 那是两个不同的凭据路径。CLI 能用就说明登录态没丢，照常部署即可。
+
 
 ### 复现方式
 
