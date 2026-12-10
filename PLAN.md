@@ -4035,6 +4035,13 @@ Skill 19 → `e2e4 / e2e4 / d2d3 / d2d3 / a2a4 / g2g3`（正经最佳着法）�
    用它测会得出「技能档完全无效」的**假结论**（本轮第一版探针就栽在这）。
    测限强必须走生产同款的 `engine.search()`。
 
+3. **满血是 20，不是 19**（上线后才发现的）：引擎选项的默认值就是 20
+   （实测 `uci` 输出：`option name Skill Level type spin default 20 min 0 max 20`），
+   **19 其实是 3190 那一档**，离满血还差一截。拿 19 当满血，
+   辅助下棋的推荐会**比最强着法弱一点** —— 辅助下棋要的就是最强那档。
+   代码里统一用 `FULL_POWER_SKILL`（`src/lib/engine/difficulty.ts`），
+   不再到处写魔法数字 19（S6 门禁钉死它是 20，M17 变异盯住这条）。
+
 #### AP.3 五档参数（技能档 + 每步预算）
 
 | 档位 | 分段 | Skill Level | 每步预算 | 参考分 |
@@ -4089,22 +4096,30 @@ Skill 19 → `e2e4 / e2e4 / d2d3 / d2d3 / a2a4 / g2g3`（正经最佳着法）�
 
 | 门禁 | 新增/改了什么 |
 | --- | --- |
-| `verify:stockfish` S6 | 五档的技能档 / 时间预算 / 参考分**严格递增**；参考分必须等于公开刻度（skill 0→1320、16→3099）；最弱档必须是 skill 0 |
+| `verify:stockfish` S6 | 五档的技能档 / 时间预算 / 参考分**严格递增**；参考分必须等于公开刻度（skill 0→1320、16→3099）；最弱档必须是 skill 0；**满血档必须是 20**（19 不是满血） |
 | `verify:stockfish` S7 | 每档都断言：**下发了对应的 Skill Level**、**`UCI_LimitStrength` 没开**（开了会覆盖技能档）、时间预算符合表、**没有设深度上限** |
-| `verify:stockfish` S8 | `limitStrength=false`（辅助下棋）→ Skill Level 拉回 19（满血） |
+| `verify:stockfish` S8 | `limitStrength=false`（辅助下棋）→ Skill Level 拉回满血档 **20**；**MultiPV 之前也拉回满血**（分值不许被限强污染）、用完把 MultiPV 拨回 1；**记录的档位与引擎真实档位不许漂移** |
 | `verify:stockfish` S11 | 真实引擎：hard 档的搜索耗时明显长于 newbie 档（**时间预算真的在起作用**） |
 | `verify:stockfish` S10 | 「auto 走的是不是 Stockfish」的判据从**深度**改成**节点数** —— 难度档不再设深度上限后，两边深度完全一样，深度这个判据彻底不成立了 |
 | `verify-settings-ui` U11 | 大厅是**五档**（值与顺序都对）+ 每档标签带 `≈NNN分` + 每档带分段 |
 | `verify-settings-ui` U21 | 对局内电脑徽章显示「电脑 · 分段 · ≈参考分」 |
 | `tests/engine.test.ts` | 五档都能出合法着法；四组参数严格递增；参考分等于公开刻度 |
 | `mutate:stockfish` M6/M14/M15/M16 | 难度映射写错 / 技能档没下发 / 打开 `UCI_LimitStrength` / 参考分公式被改坏 |
+| `mutate:stockfish` M17/M18/M19 | 满血档写成 19 / MultiPV 前不拉回满血 / 启动时记录的档位漂移 |
 | `mutate-settings-ui` 十一之二 / 十一之三 / 二十一 | 分数不显示 / 少一档 / 局内徽章不显示 |
 
 #### AP.6 兼容
 
 - `Difficulty` 从三值扩到五值；**旧存档里的 `easy` / `normal` / `hard` 仍然合法**；
 - 旧存档缺难度字段时回落到默认档（`snapshot.difficulty ?? DEFAULT_DIFFICULTY`），不会渲染出 `undefined`；
-- 协议 `room.create` 的 zod 枚举同步扩到五值；辅助下棋仍是**满血**（Skill 19）。
+- 协议 `room.create` 的 zod 枚举同步扩到五值；辅助下棋仍是**满血**（Skill Level **20**）。
+
+#### AP.7 部署记录
+
+| 时间 | 内容 |
+| --- | --- |
+| 2026-12-11 | 难度五档 + 参考分上线：commit `b602a41` → `git@github.com:shaoyahu/chess.git main`；Vercel `--prod`（https://lan-chess.vercel.app）；服务器 `ssh server` 拉代码 + `systemctl restart lan-chess-ws`（WS-only，不 build）。服务器 Stockfish 19 实测支持 `Skill Level`（default 20 / min 0 / max 20） |
+| 2026-12-11（补） | **上线后发现的 bug：满血写成 19**（19 是 3190 那一档，不是完全不削弱）→ 统一成 `FULL_POWER_SKILL = 20`，补 S6 断言 + M17/M18/M19 三条变异，并补「记录的档位 vs 真实档位不许漂移」的门禁 |
 
 ### 复现方式
 

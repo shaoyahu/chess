@@ -842,6 +842,19 @@ curl -sS -x http://127.0.0.1:7891 -o /dev/null -w "%{http_code}\n" https://api.v
 （那台机器上还跑着 4 个别的站点）。
 **判据很简单：改了 WS 协议才重启；只改前端就别重启。**
 
+**最近一次更新（2026-12-11，人机难度五档 + 参考分）**：
+提交 `b602a41`（难度五档）+ 一次修补提交（满血技能档 19→20）→ 推 `origin/main`
+→ `vercel --prod` → 服务器 `git pull --ff-only` + `systemctl restart lan-chess-ws`。
+
+⚠️ **这次必须重启**：难度从三档扩到五档，`src/lib/protocol.ts` 的 zod 枚举和
+`src/server/room-manager.ts` 的难度解析都改了 —— **WS 协议变了**，跑着的旧进程
+不认识 `newbie` / `advanced` 这两个新档位。
+
+**服务器上不要 build**：这台机器内存只够跑服务，`next build` 会把它拖僵死；
+WS-only 模式不加载 Next.js，`git pull` + 重启即可。服务器上的 Stockfish 19
+实测支持 `Skill Level`（`option name Skill Level type spin default 20 min 0 max 20`）——
+**default 20 才是「完全不削弱」，19 是 3190 那一档**，写错会让辅助下棋的推荐偏弱。
+
 ### 17.9 装证书时踩的坑：acme.sh v3 的短参数不能用
 
 acme.sh **v3.1.3** 上，webroot 模式的短参数 `-w` 会被误解析：
