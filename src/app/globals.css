@@ -4288,11 +4288,116 @@ button.status-dot:hover {
   color: var(--text);
 }
 
+/* ==================================================================
+ * 棋谱导入页（/import）
+ *
+ * 三列：左（粘贴 + 棋谱）| 中（棋盘）| 右（状态 + 复盘控制器）。
+ * 窄屏折成单列，**棋盘提到最前** —— 导入页的重点也是棋盘。
+ * ================================================================== */
+
+.import-grid {
+  display: grid;
+  grid-template-columns: 340px minmax(0, 1fr) 300px;
+  grid-template-areas: 'left board right';
+  gap: var(--sp-4);
+  align-items: start;
+  padding-bottom: 48px;
+}
+
+.import-col-left {
+  grid-area: left;
+}
+
+.import-col-board {
+  grid-area: board;
+  min-width: 0;
+}
+
+.import-col-right {
+  grid-area: right;
+}
+
+.import-board-area {
+  padding: 0;
+}
+
+/* 粘贴框：等宽字形，多行 */
+.import-textarea {
+  height: 132px;
+  min-height: 92px;
+  resize: vertical;
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.import-notation-head {
+  margin-top: var(--sp-4);
+}
+
+/* 棋谱：常驻左列，可点（点某一手 = 跳到那一手） */
+.import-notation {
+  flex: none;
+  max-height: 320px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+}
+
+.notation-row .san-btn {
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  text-align: left;
+  cursor: pointer;
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+
+.notation-row .san-btn:disabled {
+  cursor: default;
+}
+
+.notation-row .san-btn:not(:disabled):hover {
+  background: var(--bg-panel);
+}
+
+.notation-row .san-btn.current {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.import-controls {
+  margin-top: var(--sp-3);
+}
+
+.import-controls .btn {
+  flex: 1;
+}
+
+/* 只有一枚图标的按钮（翻转视角）不占满整行 */
+.import-controls .btn.icon-only {
+  flex: none;
+  width: auto;
+  padding-inline: var(--sp-3);
+}
+
 /* ---------- 响应式 ---------- */
 
 @media (max-width: 1199px) {
   .practice-grid {
     grid-template-columns: 280px minmax(0, 1fr);
+    grid-template-areas:
+      'left board'
+      'right right';
+  }
+
+  .import-grid {
+    grid-template-columns: 300px minmax(0, 1fr);
     grid-template-areas:
       'left board'
       'right right';
@@ -4317,6 +4422,19 @@ button.status-dot:hover {
   }
 
   .practice-notation {
+    max-height: 240px;
+  }
+
+  /* 导入页：棋盘也是主角，提到最前 */
+  .import-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      'board'
+      'left'
+      'right';
+  }
+
+  .import-notation {
     max-height: 240px;
   }
 }

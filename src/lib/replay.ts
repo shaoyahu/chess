@@ -52,16 +52,23 @@ export interface ReplayStep {
  * 把棋谱重放成**带局面**的步骤序列。
  *
  * `steps[i]` = 第 i+1 手，`steps[i].fen` = 走完这手之后的局面。
- * 于是「第 n 手之后的局面」= `n === 0 ? START_FEN : steps[n - 1].fen`。
+ * 于是「第 n 手之后的局面」= `n === 0 ? startFen : steps[n - 1].fen`。
  *
  * 用 SAN 重放而不是 from/to：SAN 是 chess.js 自己生成的，
  * 消歧（哪个马、哪个车）都已经定好了，不会有歧义。
  *
- * @param moves 服务端的走子记录
+ * @param moves    服务端的走子记录
+ * @param startFen 起始局面（导入的棋谱可能从**残局局面**开始，不是标准开局）
  * @returns 重放出来的步骤（棋谱与初始局面不符时**到此为止**，不硬编）
  */
-export function buildReplaySteps(moves: MoveRecord[]): ReplayStep[] {
-  const game = new Chess(START_FEN);
+export function buildReplaySteps(moves: MoveRecord[], startFen: string = START_FEN): ReplayStep[] {
+  let game: Chess;
+  try {
+    game = new Chess(startFen);
+  } catch {
+    // 起始局面本身不合法 —— 一步都走不出来，别硬编
+    return [];
+  }
   const steps: ReplayStep[] = [];
   for (const m of moves) {
     let move;
@@ -88,13 +95,14 @@ export function buildReplaySteps(moves: MoveRecord[]): ReplayStep[] {
 /**
  * 第 n 手之后的局面。
  *
- * @param steps `buildReplaySteps` 的结果
- * @param n     已经走了几手（0 = 开局）
+ * @param steps    `buildReplaySteps` 的结果
+ * @param n        已经走了几手（0 = 开局）
+ * @param startFen 起始局面（n = 0 时就是它）
  */
-export function positionAt(steps: ReplayStep[], n: number): string {
-  if (n <= 0) return START_FEN;
+export function positionAt(steps: ReplayStep[], n: number, startFen: string = START_FEN): string {
+  if (n <= 0) return startFen;
   const step = steps[n - 1];
-  return step ? step.fen : START_FEN;
+  return step ? step.fen : startFen;
 }
 
 /**

@@ -18,7 +18,12 @@ import type { MoveRecord } from '@/lib/types';
  * 会把「消歧」之类的细节写错，测的就不是复盘而是手写 SAN 对不对了。
  */
 function recordMoves(sans: string[]): MoveRecord[] {
-  const game = new Chess(START_FEN);
+  return recordMovesFrom(START_FEN, sans);
+}
+
+/** 从**指定起始局面**造一条棋谱（导入的残局棋谱用得上） */
+function recordMovesFrom(startFen: string, sans: string[]): MoveRecord[] {
+  const game = new Chess(startFen);
   const out: MoveRecord[] = [];
   for (const san of sans) {
     const move = game.move(san);
@@ -83,6 +88,26 @@ describe('buildReplaySteps：按棋谱重放', () => {
       },
     ];
     expect(buildReplaySteps(bogus)).toEqual([]);
+  });
+});
+
+describe('buildReplaySteps：从**别的起始局面**重放（导入的残局棋谱）', () => {
+  const START = '8/8/8/4k3/8/8/4P3/4K3 w - - 0 1';
+
+  it('第 0 手就是起始局面（不是标准开局）', () => {
+    const steps = buildReplaySteps(recordMovesFrom(START, ['e4', 'Kd4']), START);
+    expect(steps).toHaveLength(2);
+    expect(positionAt(steps, 0, START)).toBe(START);
+    expect(positionAt(steps, 2, START)).toBe(steps[1].fen);
+  });
+
+  it('不用传起始局面时，行为跟从前一模一样（标准开局）', () => {
+    const steps = buildReplaySteps(recordMoves(['e4', 'e5']));
+    expect(positionAt(steps, 0)).toBe(START_FEN);
+  });
+
+  it('起始局面不合法时**不硬编**（一步都走不出来）', () => {
+    expect(buildReplaySteps(recordMoves(['e4']), '这不是局面')).toEqual([]);
   });
 });
 

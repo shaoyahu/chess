@@ -1871,7 +1871,7 @@ export default function RoomPage() {
                   ) : (
                       <button
                       className="btn small"
-                      onClick={replay.start}
+                      onClick={() => replay.start()}
                       title="按棋谱回放这盘棋（只有你自己看得到进度）"
                     >
                       <History size={15} aria-hidden="true" />

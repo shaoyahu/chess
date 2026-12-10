@@ -299,6 +299,33 @@ export class Page {
   }
 
   /**
+   * 在**多行输入框**（textarea）里填值。
+   *
+   * 跟 `fillInput` 同一套理由：React 受控组件要用**原生 setter** 再派发 `input` 事件，
+   * 直接 `el.value = x` 会被 React 内部值覆盖。
+   * 而且 textarea 的原型跟 input 不是同一个，setter 得从 `HTMLTextAreaElement` 上取。
+   */
+  async fillTextarea(selector: string, value: string): Promise<void> {
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const ok = await this.evaluate<boolean>(`(() => {
+        const el = document.querySelector(${JSON.stringify(selector)});
+        if (!el) return false;
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+        setter.call(el, ${JSON.stringify(value)});
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        return el.value === ${JSON.stringify(value)};
+      })()`);
+      await sleep(250);
+      const still = await this.evaluate<string>(
+        `(document.querySelector(${JSON.stringify(selector)}) || {}).value || ''`,
+      );
+      if (ok && still === value) return;
+      await sleep(250);
+    }
+    throw new Error(`多行输入框 ${selector} 填不进值`);
+  }
+
+  /**
    * 在**应用脚本跑之前**往这个标签页注入一段代码。
    *
    * 用途：模拟「第一次来的新访客」——

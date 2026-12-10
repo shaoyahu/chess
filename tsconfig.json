@@ -41,7 +41,9 @@
     ".next-gate-invite/types/**/*.ts",
     ".next-gate-prod/types/**/*.ts",
     ".next-gate-arrow/types/**/*.ts",
-    ".next-gate-replay/types/**/*.ts"
+    ".next-gate-replay/types/**/*.ts",
+    ".next-check-import/types/**/*.ts",
+    ".next-gate-import/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"

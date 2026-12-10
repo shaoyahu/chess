@@ -27,6 +27,7 @@ import {
   ChevronRight,
   Cpu,
   Eye,
+  FileDown,
   GraduationCap,
   KeyRound,
   LogIn,
@@ -608,6 +609,19 @@ export default function LobbyPage() {
                 <GraduationCap size={18} />
               </span>
               <span className="entry-row-label">教学练习</span>
+              <ChevronRight className="entry-row-arrow" size={18} aria-hidden="true" />
+            </button>
+
+            {/*
+              「棋谱导入」入口 —— 同样单独一行。
+              它是**另一个页面**（把复制来的棋谱变成可复盘的棋局），
+              跟上面四种「开一局」的方式不是一回事，所以不塞进 mode-bar。
+            */}
+            <button className="entry-row" onClick={() => router.push('/import')}>
+              <span className="entry-row-mark" aria-hidden="true">
+                <FileDown size={18} />
+              </span>
+              <span className="entry-row-label">棋谱导入</span>
               <ChevronRight className="entry-row-arrow" size={18} aria-hidden="true" />
             </button>
           </>

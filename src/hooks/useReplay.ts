@@ -27,7 +27,35 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildReplaySteps, applyFreeMove, positionAt, type ReplayStep } from '@/lib/replay';
+import { START_FEN } from '@/lib/constants';
 import type { MoveRecord, PieceType } from '@/lib/types';
+
+/** 复盘的两个可选参数 */
+export interface UseReplayOptions {
+  /**
+   * 起始局面。
+   *
+   * 对局复盘是从**标准开局**开始的；导入的棋谱可能带 `[FEN "…"]` ——
+   * 那盘棋是从一个残局局面开始的，复盘得从那儿起。
+   */
+  startFen?: string;
+  /**
+   * 进复盘时棋盘停在哪。
+   *
+   * - `'end'`（默认）：停在**终局** —— 对局复盘时棋盘本来就在终局，不跳；
+   * - `'begin'`：停在**开局** —— 导入棋谱时更自然（先看开头，再一步步走）。
+   */
+  startAt?: 'end' | 'begin';
+  /**
+   * 棋谱的**身份标记**。
+   *
+   * 复盘靠「手数 + 末手时间戳」判断「棋谱变了没有」。
+   * 导入的棋谱没有时间戳 —— 两份**手数相同**的棋谱签名会撞，
+   * 于是第二份会沿用第一份的局面（棋盘显示的还是上一盘）。
+   * 带上一份棋谱自己的标记就不会撞。
+   */
+  gameId?: string;
+}
 
 export interface ReplayController {
   /** 复盘是否开着 */
@@ -47,13 +75,15 @@ export interface ReplayController {
   /** 「下一步」能不能点 */
   canNext: boolean;
   /** 开始复盘（从棋局结束处进入，棋盘不跳） */
-  start: () => void;
+  start: (cursor?: number) => void;
   /** 退出复盘 */
   stop: () => void;
   /** 上一步（沿棋谱） */
   prev: () => void;
   /** 下一步（沿棋谱） */
   next: () => void;
+  /** 跳到第 n 手（0 = 开局）；**会退出自由走棋沙盒** */
+  goTo: (n: number) => void;
   /** 还原 */
   reset: () => void;
   /** 自由走棋一步；非法着法返回 false */
@@ -63,8 +93,14 @@ export interface ReplayController {
 /**
  * @param moves 服务端的走子记录（棋谱）
  * @param canReplay 这一局是不是**刚刚结束** —— 只有这时候复盘才成立
+ * @param options 起始局面 / 进复盘时停在哪
  */
-export function useReplay(moves: MoveRecord[], canReplay: boolean): ReplayController {
+export function useReplay(
+  moves: MoveRecord[],
+  canReplay: boolean,
+  options: UseReplayOptions = {},
+): ReplayController {
+  const { startFen = START_FEN, startAt = 'end', gameId = '' } = options;
   /*
    * 棋谱的**内容签名**。
    *
@@ -79,14 +115,14 @@ export function useReplay(moves: MoveRecord[], canReplay: boolean): ReplayContro
    *   - 悔棋 / 新一局 → 手数变 ✓
    *   - 每秒的棋钟广播 → 两项都不变 ✓
    */
-  const signature = `${moves.length}:${moves[moves.length - 1]?.ts ?? 0}`;
+  const signature = `${gameId}:${moves.length}:${moves[moves.length - 1]?.ts ?? 0}`;
   const movesRef = useRef(moves);
   movesRef.current = moves;
 
   const steps = useMemo(
-    () => buildReplaySteps(movesRef.current),
+    () => buildReplaySteps(movesRef.current, startFen),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [signature],
+    [signature, startFen],
   );
 
   /** 用户点了「复盘」没有（这一局结束之后才点得着） */
@@ -131,23 +167,24 @@ export function useReplay(moves: MoveRecord[], canReplay: boolean): ReplayContro
   const active = started && canReplay;
 
   /*
-   * 棋谱变了（新一局 / 悔棋）→ 复盘状态复位。
+   * 棋谱变了（新一局 / 悔棋 / 换了一份导入的棋谱）→ 复盘状态复位。
    *
-   * 复位成「棋谱的终点」：进复盘时棋盘正好是终局局面，不跳。
+   * 复位成「棋谱的终点」：对局复盘时棋盘正好是终局局面，不跳。
+   * 导入的棋谱用 `startAt='begin'` → 复位成**开局局面**（从头看起）。
    */
   const stepsRef = useRef(steps);
   useEffect(() => {
     stepsRef.current = steps;
-    setCursor(steps.length);
+    setCursor(startAt === 'begin' ? 0 : steps.length);
     setFreeFen(null);
     setFreeStep(null);
-  }, [steps]);
+  }, [steps, startAt]);
 
   /** 当前局面：沙盒优先，没有沙盒就是棋谱上的位置 */
   const fen = useMemo(() => {
     if (freeFen !== null) return freeFen;
-    return positionAt(steps, cursor);
-  }, [freeFen, steps, cursor]);
+    return positionAt(steps, cursor, startFen);
+  }, [freeFen, steps, cursor, startFen]);
 
   /** 走到当前这一步的那一步 */
   const lastStep = useMemo(() => {
@@ -158,12 +195,20 @@ export function useReplay(moves: MoveRecord[], canReplay: boolean): ReplayContro
 
   const free = freeFen !== null;
 
-  const start = useCallback(() => {
-    setCursor(stepsRef.current.length);
-    setFreeFen(null);
-    setFreeStep(null);
-    setStarted(true);
-  }, []);
+  /**
+   * 开始复盘。
+   *
+   * @param cursor 停在第几手（不给就按 `startAt` 决定：终局 / 开局）
+   */
+  const start = useCallback(
+    (at?: number) => {
+      setCursor(at ?? (startAt === 'begin' ? 0 : stepsRef.current.length));
+      setFreeFen(null);
+      setFreeStep(null);
+      setStarted(true);
+    },
+    [startAt],
+  );
 
   const stop = useCallback(() => {
     setStarted(false);
@@ -183,6 +228,18 @@ export function useReplay(moves: MoveRecord[], canReplay: boolean): ReplayContro
   }, [freeFen]);
 
   /**
+   * 跳到第 n 手（0 = 开局）。
+   *
+   * 跳走 = 离开沙盒 —— 沙盒里的局面不在棋谱上，
+   * 留在那儿会让「当前是哪一手」说不清。
+   */
+  const goTo = useCallback((n: number) => {
+    setFreeFen(null);
+    setFreeStep(null);
+    setCursor(() => Math.max(0, Math.min(stepsRef.current.length, Math.round(n))));
+  }, []);
+
+  /**
    * 还原。
    *
    * - 在沙盒里 → 关掉沙盒，回到**自由走棋之前**的棋盘（游标不动）。
@@ -200,14 +257,14 @@ export function useReplay(moves: MoveRecord[], canReplay: boolean): ReplayContro
   /** 自由走棋一步 */
   const move = useCallback(
     (from: string, to: string, promotion?: PieceType): boolean => {
-      const base = freeFen ?? positionAt(stepsRef.current, cursor);
+      const base = freeFen ?? positionAt(stepsRef.current, cursor, startFen);
       const result = applyFreeMove(base, from, to, promotion);
       if (!result) return false;
       setFreeFen(result.fen);
       setFreeStep(result.step);
       return true;
     },
-    [freeFen, cursor],
+    [freeFen, cursor, startFen],
   );
 
   return {
@@ -223,6 +280,7 @@ export function useReplay(moves: MoveRecord[], canReplay: boolean): ReplayContro
     stop,
     prev,
     next,
+    goTo,
     reset,
     move,
   };
