@@ -88,13 +88,15 @@ const MUTATIONS: Mutation[] = [
       ),
   },
   {
-    // 难度档的 Skill Level 映射写错：最弱档被写成最强档，难度梯度整个倒过来
-    name: 'M6 难度档的 Skill Level 映射写错（newbie 被写成最强档）',
+    // 难度档的搜索深度映射写错：最弱档被写成最强档，难度梯度整个倒过来
+    name: 'M6 难度档的搜索深度映射写错（newbie 被写成最强档）',
     file: 'difficulty',
+    // 目标串用**正则**：难度表的数值会随标定变，写死数字的匹配串
+    // 一旦过期，变异就「没生效」→ 被计成漏网（假绿风险点，见 PLAN 的 AQ 段）。
     apply: (src) =>
       src.replace(
-        '  newbie: { skill: 0, timeMs: 150 },',
-        '  newbie: { skill: 16, timeMs: 150 },',
+        /newbie: \{ depth: \d+, timeMs: \d+ \},/,
+        'newbie: { depth: 15, timeMs: 150 },',
       ),
   },
   {
@@ -125,7 +127,7 @@ const MUTATIONS: Mutation[] = [
     file: 'backend',
     apply: (src) =>
       src.replace(
-        'const timeMs = opts.timeMs ?? (wantLimit ? stockfishTimeMsOf(difficulty) : 2000);',
+        'const timeMs = opts.timeMs ?? (wantLimit ? timeMsOf(difficulty) : 2000);',
         'const timeMs = opts.timeMs ?? 2000;',
       ),
   },
@@ -147,24 +149,23 @@ const MUTATIONS: Mutation[] = [
     apply: (src) => src.replace('if (isNpmShim(full)) continue;', 'if (false && isNpmShim(full)) continue;'),
   },
   {
-    // 难度档又加回深度上限：时间预算形同虚设（深度先到就返回），
-    // 而且 AI 实际比标称分更弱 → 界面上的分数跟真实状态对不上
-    name: 'M11 难度档又加回深度上限（时间预算形同虚设）',
+    // 难度档的深度没下发：所有档位都是满血引擎，难度完全消失
+    name: 'M11 难度档的搜索深度没下发（所有档位都是满血）',
     file: 'backend',
     apply: (src) =>
       src.replace(
+        'const depth = opts.depth ?? (wantLimit ? depthOf(difficulty) : undefined);',
         'const depth = opts.depth;',
-        'const depth = opts.depth ?? 6;',
       ),
   },
   {
-    // Skill Level 没下发：所有档位都是满血引擎，难度完全消失
-    name: 'M14 Skill Level 没下发（所有档位都是满血）',
-    file: 'backend',
+    // 时间预算写反：最弱档思考最久，最强档秒走 —— 玩家感知完全颠倒
+    name: 'M14 时间预算写反（最弱档思考最久）',
+    file: 'difficulty',
     apply: (src) =>
       src.replace(
-        "engine.setOption('Skill Level', wantSkill);",
-        "engine.setOption('Skill Level', 20);",
+        /newbie: \{ depth: \d+, timeMs: \d+ \},/,
+        'newbie: { depth: 3, timeMs: 1200 },',
       ),
   },
   {
@@ -179,44 +180,23 @@ const MUTATIONS: Mutation[] = [
       ),
   },
   {
-    // 参考分的反解公式被改坏：界面上显示的分数不再是 Stockfish 公开刻度
-    name: 'M16 参考分的反解公式被改坏（skill 0 不再对应 1320）',
+    // 实测参考分表被改坏：界面上显示的分数跟实测出来的对不上
+    name: 'M16 实测参考分表被改坏（界面分数与真实棋力脱节）',
     file: 'difficulty',
     apply: (src) =>
       src.replace(
-        'const e = (elo - 1320) / (3190 - 1320);',
-        'const e = (elo - 1500) / (3190 - 1320);',
+        /newbie: \d+,/,
+        'newbie: 1900,',
       ),
   },
   {
-    // 满血技能档写成 19：辅助下棋的推荐会弱于最强着法（19 其实是 3190 那一档）
-    name: 'M17 满血技能档写成 19（辅助下棋不是最强那档）',
-    file: 'difficulty',
-    apply: (src) =>
-      src.replace(
-        'export const FULL_POWER_SKILL = 20;',
-        'export const FULL_POWER_SKILL = 19;',
-      ),
-  },
-  {
-    // MultiPV 之前不再把引擎拉回满血：解说用的分值被限强污染，
-    // 「这手好在哪」的比较就是拿弱档分值在比
-    name: 'M18 MultiPV 前不再拉回满血档（分值被限强污染）',
+    // 辅助下棋（limitStrength=false）也限制深度：推荐出来的就不是最强那档
+    name: 'M18 辅助下棋也限制深度（推荐弱于最强着法）',
     file: 'backend',
     apply: (src) =>
       src.replace(
-        'if (this.currentSkill !== FULL_POWER_SKILL) {',
-        'if (false) {',
-      ),
-  },
-  {
-    // 启动时把记录里的档位写死成 19：引擎实际在 20，但记录说 19 —— 漂移
-    name: 'M19 启动时记录的档位写死 19（记录与真实档位漂移）',
-    file: 'backend',
-    apply: (src) =>
-      src.replace(
-        'engine.setOption(\'Skill Level\', FULL_POWER_SKILL);\n      this.currentSkill = FULL_POWER_SKILL;\n      this.engine = engine;',
-        'engine.setOption(\'Skill Level\', FULL_POWER_SKILL);\n      this.currentSkill = 19;\n      this.engine = engine;',
+        'const depth = opts.depth ?? (wantLimit ? depthOf(difficulty) : undefined);',
+        'const depth = opts.depth ?? depthOf(difficulty);',
       ),
   },
 ];

@@ -63,7 +63,8 @@
     "mutate:color-draw": "tsx scripts/mutate-color-draw.ts",
     "mutate:engine": "tsx scripts/mutate-engine-tactics.ts",
     "mutate:stockfish": "tsx scripts/mutate-stockfish.ts",
-    "calibrate:difficulty": "tsx scripts/calibrate-difficulty.ts"
+    "calibrate:difficulty": "tsx scripts/calibrate-difficulty.ts",
+    "analyze:games": "tsx scripts/analyze-real-games.ts"
   },
   "dependencies": {
     "@react-three/drei": "^9.122.0",

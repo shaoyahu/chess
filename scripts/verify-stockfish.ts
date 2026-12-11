@@ -32,10 +32,9 @@ import { discoverEngineSource } from '../src/lib/engine/engine-source';
 import { StockfishBackend, StockfishUnavailableError } from '../src/lib/engine/uci-backend';
 import {
   DIFFICULTY_ORDER,
+  DIFFICULTY_REF_ELO,
   DIFFICULTY_TUNING,
-  FULL_POWER_SKILL,
   refEloOf,
-  skillLevelToRefElo,
 } from '../src/lib/engine/difficulty';
 import { analyzePositionDetailedAsync, type EngineMove } from '../src/lib/engine/analysis';
 import { createEnginePool } from '../src/server/engine-pool';
@@ -375,44 +374,42 @@ async function main(): Promise<void> {
     }
   }
 
-  // ---------- S6：五档参数表（Skill Level / 时间预算 / 参考分严格递增） ----------
+  // ---------- S6：五档参数表（深度 / 时间预算 / 参考分严格递增） ----------
   {
     const order = DIFFICULTY_ORDER;
-    const skills = order.map((d) => DIFFICULTY_TUNING[d].skill);
+    const depths = order.map((d) => DIFFICULTY_TUNING[d].depth);
     const times = order.map((d) => DIFFICULTY_TUNING[d].timeMs);
     const elos = order.map((d) => refEloOf(d));
     const strictlyIncreasing = (xs: number[]): boolean => xs.every((v, i) => i === 0 || v > xs[i - 1]!);
     check(
       'S6',
-      '五档的 Skill Level / 时间预算 / 参考分都严格递增（弱 → 强）',
-      order.length === 5 && strictlyIncreasing(skills) && strictlyIncreasing(times) && strictlyIncreasing(elos),
-      `order=${order.join('/')} skill=${skills.join('/')} time=${times.join('/')} elo=${elos.join('/')}`,
+      '五档的搜索深度 / 时间预算 / 参考分都严格递增（弱 → 强）',
+      order.length === 5 && strictlyIncreasing(depths) && strictlyIncreasing(times) && strictlyIncreasing(elos),
+      `order=${order.join('/')} depth=${depths.join('/')} time=${times.join('/')} elo=${elos.join('/')}`,
     );
     check(
       'S6',
-      '参考分就是 Stockfish 公开刻度（技能档 0 → 1320，16 → 3099），不是另抄的表',
-      skillLevelToRefElo(0) === 1320 &&
-        skillLevelToRefElo(3) === 1729 &&
-        skillLevelToRefElo(16) === 3099 &&
-        refEloOf('newbie') === skillLevelToRefElo(DIFFICULTY_TUNING.newbie.skill),
-      `skill0=${skillLevelToRefElo(0)} skill3=${skillLevelToRefElo(3)} skill16=${skillLevelToRefElo(16)}`,
+      // 参考分是**我们自己实测**的（DIFFICULTY_REF_ELO），不是抄 Stockfish 公开刻度 ——
+      // 公开刻度是 60s+0.6s、默认线程下标定的，抄它必然跟真实棋力对不上。
+      '参考分来自实测表（DIFFICULTY_REF_ELO），不是另抄的公开刻度',
+      order.every((d) => refEloOf(d) === DIFFICULTY_REF_ELO[d]),
+      `elo=${elos.join('/')}`,
     );
     check(
       'S6',
-      '最弱档贴着 Stockfish 的官方下限（Skill Level 0），没有偷偷加第二套限强机制',
-      DIFFICULTY_TUNING.newbie.skill === 0,
-      `newbie.skill=${DIFFICULTY_TUNING.newbie.skill}`,
+      '最弱档是全表最浅的深度（难度轴只有一个：搜索深度）',
+      DIFFICULTY_TUNING.newbie.depth === Math.min(...depths),
+      `newbie.depth=${DIFFICULTY_TUNING.newbie.depth}`,
     );
     check(
       'S6',
-      // 引擎选项的默认值是 20（完全不削弱）；19 其实是 3190 那一档，不是满血。
-      '满血技能档是 20（辅助下棋要最强那档）',
-      FULL_POWER_SKILL === 20,
-      `FULL_POWER_SKILL=${FULL_POWER_SKILL}`,
+      '最强档不设深度上限的兜底（深度至少 12，能搜到战术层面的东西）',
+      DIFFICULTY_TUNING.hard.depth >= 12,
+      `hard.depth=${DIFFICULTY_TUNING.hard.depth}`,
     );
   }
 
-  // ---------- S7：限强参数真的下到了引擎（假引擎，确定性） ----------
+  // ---------- S7：难度参数真的下到了引擎（假引擎，确定性） ----------
   {
     for (const diff of DIFFICULTY_ORDER) {
       const rec: EngineRecorder = { options: [], searches: [] };
@@ -420,19 +417,18 @@ async function main(): Promise<void> {
       try {
         await backend.analyze(START_FEN, 'w', { difficulty: diff });
         const search = rec.searches[0];
-        const skill = lastOption(rec, 'Skill Level');
         const limit = lastOption(rec, 'UCI_LimitStrength');
         check(
           'S7',
-          `${diff} 档下发了对应的 Skill Level（${DIFFICULTY_TUNING[diff].skill}）`,
-          Number(skill) === DIFFICULTY_TUNING[diff].skill,
-          `Skill Level=${String(skill)}`,
+          `${diff} 档下发了对应的搜索深度（${DIFFICULTY_TUNING[diff].depth}）`,
+          search?.depth === DIFFICULTY_TUNING[diff].depth,
+          `depth=${String(search?.depth)}`,
         );
         check(
           'S7',
-          // UCI_LimitStrength 会**覆盖** Skill Level（官方文档），
-          // 它一旦是 true，技能档就被吃掉，难度就退回「按 Elo 挑」的老机制。
-          `${diff} 档没有开 UCI_LimitStrength（否则会覆盖 Skill Level）`,
+          // UCI_LimitStrength 一开，引擎就改用「按 UCI_Elo 在候选池里挑」的老机制 ——
+          // 实测那种机制做不出梯度（两档几乎一样强）。
+          `${diff} 档没有开 UCI_LimitStrength（否则深度轴会被吃掉）`,
           limit !== 'true',
           `UCI_LimitStrength=${String(limit)}`,
         );
@@ -442,17 +438,8 @@ async function main(): Promise<void> {
           search?.timeMs === DIFFICULTY_TUNING[diff].timeMs,
           `timeMs=${String(search?.timeMs)}`,
         );
-        check(
-          'S7',
-          // 难度档**不设深度上限**：
-          //   深度先到就提前返回 → 时间预算形同虚设（depth 4 只要几毫秒）；
-          //   而且深度上限让 AI 实际比标称分更弱 → 界面上的分数跟真实状态对不上。
-          `${diff} 档没有设深度上限（只由时间预算决定思考多久）`,
-          search?.depth === undefined,
-          `depth=${String(search?.depth)}`,
-        );
       } catch (err) {
-        check('S7', `${diff} 档限强参数`, false, err instanceof Error ? err.message : String(err));
+        check('S7', `${diff} 档难度参数`, false, err instanceof Error ? err.message : String(err));
       } finally {
         backend.close();
       }
@@ -472,9 +459,17 @@ async function main(): Promise<void> {
       const search = rec.searches[0];
       check(
         'S8',
-        'limitStrength=false 时 Skill Level 拉回满血档（20 = 完全不削弱）',
-        lastOption(rec, 'Skill Level') === 20,
-        `Skill Level=${String(lastOption(rec, 'Skill Level'))}`,
+        // 满血 = **不下发深度上限**，让引擎在预算内搜到最深。
+        // 辅助下棋要的就是最强那档，被深度限制住就是错的。
+        'limitStrength=false 时不下发深度上限（满血引擎，时间内搜到最深）',
+        search?.depth === undefined,
+        `depth=${String(search?.depth)}`,
+      );
+      check(
+        'S8',
+        'limitStrength=false 时用调用方给的时间预算',
+        search?.timeMs === 2000,
+        `timeMs=${String(search?.timeMs)}`,
       );
       check(
         'S8',
@@ -482,48 +477,8 @@ async function main(): Promise<void> {
         lastOption(rec, 'UCI_LimitStrength') !== 'true',
         `UCI_LimitStrength=${String(lastOption(rec, 'UCI_LimitStrength'))}`,
       );
-      check(
-        'S8',
-        'limitStrength=false 时不设深度上限（满血引擎，时间内搜到最深）',
-        search?.depth === undefined && search?.timeMs === 2000,
-        `depth=${String(search?.depth)} timeMs=${String(search?.timeMs)}`,
-      );
-      check(
-        'S8',
-        // 记录里的档位必须和引擎真实档位一致：写死成 19 而引擎其实在 20 这种漂移，
-        // 会让后面「要不要重新下发」的判断失准（可能跳过必要的恢复）。
-        '引擎记录的档位就是实际下发的满血档（记录与真实状态不许漂移）',
-        backend.skillLevel === FULL_POWER_SKILL,
-        `记录档位=${String(backend.skillLevel)}`,
-      );
     } catch (err) {
       check('S8', '满血引擎参数', false, err instanceof Error ? err.message : String(err));
-    } finally {
-      backend.close();
-    }
-  }
-
-  // ---------- S8c：引擎一启动，档位就必须是满血且记录准确 ----------
-  {
-    const rec: EngineRecorder = { options: [], searches: [] };
-    const backend = new StockfishBackend({ source, engineFactory: () => makeFakeEngine(rec) });
-    try {
-      await backend.start();
-      check(
-        'S8',
-        '引擎启动后实际下发的是满血档',
-        lastOption(rec, 'Skill Level') === FULL_POWER_SKILL,
-        `最后下发的 Skill Level=${String(lastOption(rec, 'Skill Level'))}`,
-      );
-      check(
-        'S8',
-        // 记录写成 19 而引擎其实在 20 → 后面「要不要重新下发」的判断会失准
-        '引擎启动后记录的档位与真实档位一致（不许漂移）',
-        backend.skillLevel === FULL_POWER_SKILL,
-        `记录档位=${String(backend.skillLevel)}`,
-      );
-    } catch (err) {
-      check('S8', '启动后的档位校验', false, err instanceof Error ? err.message : String(err));
     } finally {
       backend.close();
     }
@@ -534,21 +489,21 @@ async function main(): Promise<void> {
     const rec: EngineRecorder = { options: [], searches: [] };
     const backend = new StockfishBackend({ source, engineFactory: () => makeFakeEngine(rec) });
     try {
-      // 先用 easy 档跑一次，把引擎压到弱档
+      // 先用 easy 档跑一次（引擎被压到浅深度）
       await backend.analyze(START_FEN, 'w', { difficulty: 'easy' });
       check(
         'S8',
-        'easy 档搜索后引擎档位确实是 easy 对应的 skill',
-        backend.skillLevel === DIFFICULTY_TUNING.easy.skill,
-        `记录档位=${String(backend.skillLevel)}`,
+        'easy 档搜索用的就是 easy 档的深度上限',
+        rec.searches[0]?.depth === DIFFICULTY_TUNING.easy.depth,
+        `depth=${String(rec.searches[0]?.depth)}`,
       );
-      // 再走 MultiPV（解说要比较候选着法的分值）→ 必须拉回满血
+      // 再走 MultiPV（解说要比较候选着法的分值）→ 用调用方给的深度，不受难度档影响
       const rows = await backend.analyzeMulti(START_FEN, 'w', { depth: 10, multiPv: 2 });
       check(
         'S8',
-        'MultiPV 前把 Skill Level 拉回满血档（分值不许被限强污染）',
-        lastOption(rec, 'Skill Level') === FULL_POWER_SKILL && backend.skillLevel === FULL_POWER_SKILL,
-        `最后下发的 Skill Level=${String(lastOption(rec, 'Skill Level'))} 记录档位=${String(backend.skillLevel)}`,
+        'MultiPV 用的是调用方给的深度（分值不许被难度档的浅深度污染）',
+        rec.searches[1]?.depth === 10,
+        `depth=${String(rec.searches[1]?.depth)}`,
       );
       check(
         'S8',
@@ -654,7 +609,13 @@ async function main(): Promise<void> {
       );
       check('S10', '并发时确实开了多个子进程', pool.workerCount >= 2, `workerCount=${pool.workerCount}`);
 
-      // 关键判据：auto 后端必须真的走了 Stockfish（深度远高于自研引擎的档位上限）
+      // 关键判据：auto 后端必须真的走了 Stockfish。
+      //
+      // 判据是**引擎自报的后端**（AnalyzeResult.backend），不是拿深度/节点数去猜：
+      //   - 难度档现在有深度上限，auto 那边会被深度卡住；
+      //   - 两个引擎的「节点数」口径根本不同（实测：自研引擎的计数比 SF 还多）。
+      // 拿这些间接指标猜「走的是不是 Stockfish」只能靠数量级侥幸成立。
+      // 让引擎自报，是唯一确定的判据。
       const autoDetail = await pool.analyzeDetailed(START_FEN, 'w', {
         difficulty: 'normal',
         timeMs: 900,
@@ -666,12 +627,15 @@ async function main(): Promise<void> {
       });
       check(
         'S10',
-        // 判据用**节点数**而不是深度：难度档的深度上限现在只有 2~12 层，
-        // 跟 builtin 的 1~8 层挨得很近，拿深度当「走的是不是 Stockfish」的证据已经不成立了。
-        // 节点数才是硬指标 —— 同一时间预算下，Stockfish 的 nps 比自研引擎高几个数量级。
-        'auto 后端确实走了 Stockfish（同预算下搜索节点数远多于 builtin）',
-        autoDetail.nodes > builtinDetail.nodes * 3,
-        `auto nodes=${autoDetail.nodes} builtin nodes=${builtinDetail.nodes}（depth ${autoDetail.depth} vs ${builtinDetail.depth}）`,
+        'auto 后端确实走了 Stockfish（引擎自报后端，不靠间接指标猜）',
+        autoDetail.backend === 'stockfish',
+        `auto backend=${autoDetail.backend}`,
+      );
+      check(
+        'S10',
+        '显式 builtin 时确实走了自研引擎',
+        builtinDetail.backend === 'builtin',
+        `builtin backend=${builtinDetail.backend}`,
       );
     } catch (err) {
       check('S10', '引擎池全链路', false, err instanceof Error ? err.message : String(err));
@@ -709,6 +673,18 @@ async function main(): Promise<void> {
         hard.elapsedMs <= DIFFICULTY_TUNING.hard.timeMs + 1500,
         `elapsed=${hard.elapsedMs}ms`,
       );
+      // 关键：**每一档都要真的到达表里的深度**。
+      // 时间预算给少了，引擎在时限内到不了那个深度 → 实际强度比标称低 →
+      // 界面上的分数又跟真实状态对不上（这轮要消灭的就是这个问题）。
+      for (const diff of DIFFICULTY_ORDER) {
+        const r = await backend.analyze(START_FEN, 'w', { difficulty: diff });
+        check(
+          'S11',
+          `${diff} 档真的搜到了表里的深度（${DIFFICULTY_TUNING[diff].depth}，时间预算给足了）`,
+          r.depth >= DIFFICULTY_TUNING[diff].depth,
+          `depth=${r.depth} 目标=${DIFFICULTY_TUNING[diff].depth} elapsed=${r.elapsedMs}ms`,
+        );
+      }
     } catch (err) {
       check('S11', '真实引擎难度耗时', false, err instanceof Error ? err.message : String(err));
     } finally {

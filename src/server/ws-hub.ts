@@ -936,10 +936,9 @@ export class WsHub {
     void (async () => {
       try {
         const started = Date.now();
-        // AI 对局：难度**统一**由 Stockfish 的 UCI_Elo 限强表达
-        //（easy 1320 / normal 1900 / hard 2400）。
-        // builtin 引擎那套「easy 档 40% 概率故意走次优」不再参与难度控制 ——
-        // SF 限强到 1320 本身就会犯低级错，拟人化更自然，而且全档只有一条难度机制。
+        // AI 对局：难度**统一**由搜索深度上限表达（见 difficulty.ts）——
+        // 深度 → 强度是单调、可实测的，界面上的参考分也是实测出来的。
+        // builtin 引擎那套「40% 概率故意走次优」只在兜底路径上用（没有 Stockfish 时）。
         const move = await this.enginePool.analyze(room.fen, aiSeat.color, {
           difficulty,
           backend: 'auto',
@@ -1020,7 +1019,7 @@ export class WsHub {
       // 时间预算给到 hard 的上限，让推荐真的靠谱。
       //
       // limitStrength: false 是关键：辅助下棋**不能**限强，
-      // 否则推荐会被难度档（easy 只有 1320 Elo）的限强拖成平庸着法。
+      // 否则推荐会被难度档的浅深度拖成平庸着法。
       // 难度只对 AI 对局有意义，这里要的是最强的那一档。
       const move = await this.enginePool.analyze(room.fen, seat.color, {
         difficulty: 'hard',

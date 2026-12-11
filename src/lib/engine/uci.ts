@@ -318,11 +318,11 @@ export class UciEngine implements UciEngineLike {
 
       this.write(`position fen ${opts.fen}`);
       // depth 与 movetime 可以**同时**给：引擎取先到的那个为准。
-      // 这不是随便写的 —— Stockfish 的限强（UCI_LimitStrength / UCI_Elo）
-      // **只在 go depth 下生效**：go movetime 走的是普通时间管理器，
-      // 限强形同虚设（实测：限强 1320 + go movetime 1000 与不限强给出同一个着法，
-      // 而限强 1320 + go depth 12 会给出明显不同的着法）。
-      // 所以「按难度限强」必须配 depth，上限时间用 movetime 兜底。
+      //
+      // 难度档就靠这个「深度先到」实现（见 difficulty.ts）：
+      // 深度 → 强度是单调、可实测的，而且**同一个深度在任何机器上棋力相同** ——
+      // CPU 快慢只影响「能不能在时限内到达这个深度」。
+      // movetime 是兜底：病态局面不至于搜到天荒地老。
       const depth = opts.depth !== undefined ? Math.max(1, Math.round(opts.depth)) : null;
       const movetime = opts.timeMs !== undefined ? Math.max(1, Math.round(opts.timeMs)) : null;
       if (depth !== null && movetime !== null) {

@@ -51,6 +51,8 @@ interface WorkerResponse {
   /** 杀棋距离（手，走子方视角）；不是杀棋局面时是 null */
   mateIn?: number | null;
   elapsedMs?: number;
+  /** 实际用的是哪个后端（auto 模式可能静默降级到自研引擎） */
+  backend?: 'stockfish' | 'builtin';
   error?: string;
 }
 
@@ -360,6 +362,7 @@ export class EnginePool {
       mateIn: resp.mateIn ?? null,
       elapsedMs: resp.elapsedMs ?? 0,
       timedOut: false,
+      backend: resp.backend ?? 'builtin',
     });
   }
 

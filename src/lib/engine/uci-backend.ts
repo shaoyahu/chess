@@ -13,7 +13,7 @@
 import { Chess, type Move } from 'chess.js';
 import { UciEngine, type UciBestMove, type UciEngineLike } from './uci';
 import { discoverEngineSource, type EngineSource } from './engine-source';
-import { FULL_POWER_SKILL, skillLevelOf, stockfishTimeMsOf, type Difficulty } from './difficulty';
+import { depthOf, timeMsOf, type Difficulty } from './difficulty';
 import type { AnalyzeOptions, AnalyzeResult, EngineMove } from './analysis';
 
 /** 默认每个引擎实例的哈希表大小（MB） */
@@ -92,9 +92,6 @@ export interface StockfishBackendOptions {
 export class StockfishBackend {
   private engine: UciEngineLike | null = null;
   private startPromise: Promise<void> | null = null;
-  /** 当前下发给引擎的 Skill Level（null = 还没下过） */
-  private currentSkill: number | null = null;
-
   constructor(private readonly opts: StockfishBackendOptions = {}) {}
 
   /** 引擎来源是否已经确定 */
@@ -105,16 +102,6 @@ export class StockfishBackend {
   /** 引擎进程是否已就绪 */
   get ready(): boolean {
     return this.engine !== null && this.engine.alive;
-  }
-
-  /**
-   * 当前**实际下发到引擎**的 Skill Level（没启动过就是 null）。
-   *
-   * 只读诊断出口：门禁要能断言「记录里的档位 == 引擎真实档位」——
-   * 记录写死成 19 而引擎其实在 20 这种漂移，靠肉眼看代码是看不出来的。
-   */
-  get skillLevel(): number | null {
-    return this.currentSkill;
   }
 
   /**
@@ -145,15 +132,16 @@ export class StockfishBackend {
       engine.setOption('Threads', this.opts.threads ?? threadsFromEnv() ?? DEFAULT_THREADS);
       engine.setOption('Hash', this.opts.hashMb ?? hashMbFromEnv() ?? DEFAULT_HASH_MB);
       /*
-       * 限强只用 **Skill Level**。
+       * 限强只靠**搜索深度上限**（见 analyze 里的说明）。
        *
        * `UCI_LimitStrength` 必须**一直关着** —— 官方文档写明
-       * 「This option overrides Skill Level」：它一旦打开就会把 Skill Level 吃掉，
-       * 难度就退回到「按 UCI_Elo 在候选池里挑」的老机制（做不出梯度，见 difficulty.ts）。
+       * 「This option overrides Skill Level」：它一旦打开，
+       * 引擎就会改用「按 UCI_Elo 在候选池里挑」的老机制（做不出梯度，见 difficulty.ts）。
+       *
+       * `Skill Level` 也**不下发**：Stockfish 的默认值就是 20（完全不削弱），
+       * 我们现在不用它做限强，留着只会变成第二个「悄悄漂移」的事实来源。
        */
       engine.setOption('UCI_LimitStrength', 'false');
-      engine.setOption('Skill Level', FULL_POWER_SKILL);
-      this.currentSkill = FULL_POWER_SKILL;
       this.engine = engine;
     })();
 
@@ -179,10 +167,10 @@ export class StockfishBackend {
     // 局面对不对得上：轮到别人走 / 没着可走 → 没有推荐
     const game = new Chess(fen);
     if (game.turn() !== color) {
-      return { move: null, depth: 0, nodes: 0, elapsedMs: 0, score: 0, mateIn: null, timedOut: false };
+      return { move: null, depth: 0, nodes: 0, elapsedMs: 0, score: 0, mateIn: null, timedOut: false, backend: 'stockfish' };
     }
     if (game.moves({ verbose: true }).length === 0) {
-      return { move: null, depth: 0, nodes: 0, elapsedMs: 0, score: 0, mateIn: null, timedOut: false };
+      return { move: null, depth: 0, nodes: 0, elapsedMs: 0, score: 0, mateIn: null, timedOut: false, backend: 'stockfish' };
     }
 
     await this.start();
@@ -194,28 +182,22 @@ export class StockfishBackend {
     // 限强开关：辅助下棋要满血引擎（limitStrength: false），AI 对局按难度限强
     const wantLimit = opts.limitStrength !== false;
 
-    // 时间预算与搜索方式。
+    // 强度主轴 = **搜索深度上限**；时间预算兜住病态局面。
     //
-    // 限强靠 **Skill Level**，不靠深度：旧做法是「UCI_Elo + 浅深度」，
-    // 实测做不出梯度（1320 与 1900 两档几乎一样强），
-    // 因为限强是在深搜的候选池里挑「较弱的」，池子深了挑出来照样很强。
-    // Skill Level 会主动挑明显较差的着法，错得像人，而且不依赖深度。
+    // 为什么不用 Stockfish 的 Skill Level（2026-12-11 实测推翻）：
+    //   它的弱化幅度**取决于时间预算** —— 满血 SF 在 150ms 内本来就有 ≈2000 分，
+    //   技能档只能在上头再削一点，于是「入门档」实测每步只损失 48~52cp，
+    //   真实棋力约 2000 分而不是标称的 1320（玩家感知：入门也很能打）。
+    //   深度 → 强度是单调、可复现、可实测的，要多弱就给多浅的深度。
     //
-    // **难度档不下发深度上限**：只给时间预算（`go movetime T`）。
-    //   - 加了深度上限 → 深度先到就提前返回，时间预算形同虚设（depth 4 只要几毫秒），
-    //     而且 AI 实际比标称分更弱，界面上的分数就跟真实状态对不上；
-    //   - 只给 movetime → 时间预算自己兜住病态局面，不需要深度上限。
+    // 为什么不再担心「深度上限让时间预算形同虚设」：
+    //   那是旧结论 —— 当时界面上抄的是 Stockfish 公开刻度，深度浅了分数就对不上。
+    //   现在界面上的分数是**我们自己实测**的（DIFFICULTY_REF_ELO），
+    //   浅深度 = 真实弱 = 分数本来就低，标称与真实状态对得上。
     //
-    // 不限强时（辅助下棋）同样是「只给时间」，让引擎在预算内搜到最深 —— 要的就是最强那档。
-    const timeMs = opts.timeMs ?? (wantLimit ? stockfishTimeMsOf(difficulty) : 2000);
-    const depth = opts.depth;
-
-    // 满血档用 FULL_POWER_SKILL（20 = 完全不削弱；19 其实是 3190 那一档，差一点）。
-    const wantSkill = wantLimit ? skillLevelOf(difficulty) : FULL_POWER_SKILL;
-    if (this.currentSkill !== wantSkill) {
-      engine.setOption('Skill Level', wantSkill);
-      this.currentSkill = wantSkill;
-    }
+    // 不限强时（辅助下棋）**不下发深度**，让引擎在预算内搜到最深 —— 要的就是最强那档。
+    const timeMs = opts.timeMs ?? (wantLimit ? timeMsOf(difficulty) : 2000);
+    const depth = opts.depth ?? (wantLimit ? depthOf(difficulty) : undefined);
 
     let best: UciBestMove;
     try {
@@ -237,6 +219,7 @@ export class StockfishBackend {
       /** 杀棋距离（手）；不是杀棋局面时为 null */
       mateIn: best.scoreMate ?? null,
       timedOut: elapsedMs >= timeMs,
+      backend: 'stockfish',
     };
   }
 
@@ -278,12 +261,9 @@ export class StockfishBackend {
       throw new StockfishUnavailableError('当前引擎后端不支持 MultiPV');
     }
 
-    // MultiPV 的分值必须用**满血**引擎算：限强会污染分值（解说要讲「这手好在哪」，
-    // 分值被削弱过就没法比较了）。所以这里把 Skill Level 拉回满血档。
-    if (this.currentSkill !== FULL_POWER_SKILL) {
-      engine.setOption('Skill Level', FULL_POWER_SKILL);
-      this.currentSkill = FULL_POWER_SKILL;
-    }
+    // MultiPV 的分值必须用**满血**引擎算（解说要讲「这手好在哪」，
+    // 分值被削弱过就没法比较了）。
+    // 满血 = **不下发深度上限**，让引擎按调用方给的深度搜到底。
 
     const rows = await engine.searchMulti({
       fen,
@@ -336,7 +316,6 @@ export class StockfishBackend {
       this.engine = null;
     }
     this.startPromise = null;
-    this.currentSkill = null;
   }
 }
 

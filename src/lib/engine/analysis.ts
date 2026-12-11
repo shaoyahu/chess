@@ -112,6 +112,15 @@ export interface AnalyzeResult {
   mateIn: number | null;
   /** 是否因为时间预算耗尽而中断 */
   timedOut: boolean;
+  /**
+   * **实际用的是哪个后端**。
+   *
+   * 为什么要有这个字段：`auto` 模式会在 Stockfish 不可用时**静默降级**到自研引擎，
+   * 而两个引擎的「深度 / 节点数 / 耗时」口径完全不同 —— 拿这些字段猜「走的
+   * 是不是 Stockfish」只能靠数量级侥幸成立（实测：自研引擎的节点计数比 SF 还多）。
+   * 让引擎**自报**用哪个后端，判据才是确定的。
+   */
+  backend: 'stockfish' | 'builtin';
 }
 
 /**
@@ -128,12 +137,12 @@ export function analyzePositionDetailed(
   // 非法 FEN 直接抛错（上层会转成协议里的 error 字段），局面本身不合法就没法分析
   const game = new Chess(fen);
   if (game.turn() !== color) {
-    return { move: null, depth: 0, nodes: 0, elapsedMs: 0, score: 0, mateIn: null, timedOut: false };
+    return { move: null, depth: 0, nodes: 0, elapsedMs: 0, score: 0, mateIn: null, timedOut: false, backend: 'builtin' };
   }
   const legal = game.moves({ verbose: true }) as Move[];
   if (legal.length === 0) {
     // 将死 / 逼和：没有可走的着法
-    return { move: null, depth: 0, nodes: 0, elapsedMs: 0, score: 0, mateIn: null, timedOut: false };
+    return { move: null, depth: 0, nodes: 0, elapsedMs: 0, score: 0, mateIn: null, timedOut: false, backend: 'builtin' };
   }
 
   const outcome: SearchOutcome = searchPosition(fen, {
@@ -168,6 +177,7 @@ export function analyzePositionDetailed(
     /** 杀棋距离（手）；不是杀棋局面时为 null */
     mateIn: mateDistanceFromScore(outcome.score),
     timedOut: outcome.timedOut,
+    backend: 'builtin',
   };
 }
 

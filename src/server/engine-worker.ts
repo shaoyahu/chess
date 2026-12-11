@@ -59,6 +59,8 @@ interface AnalyzeResponse {
   mateIn?: number | null;
   /** 耗时（毫秒） */
   elapsedMs?: number;
+  /** **实际用的是哪个后端**（auto 模式可能静默降级到自研引擎） */
+  backend?: 'stockfish' | 'builtin';
   error?: string;
 }
 
@@ -133,6 +135,7 @@ async function handle(line: string): Promise<void> {
         score: result.score,
         mateIn: result.mateIn,
         elapsedMs: result.elapsedMs,
+        backend: result.backend,
       });
       return;
     }
@@ -150,6 +153,7 @@ async function handle(line: string): Promise<void> {
           score: result.score,
           mateIn: result.mateIn,
           elapsedMs: result.elapsedMs,
+          backend: result.backend,
         });
         return;
       } catch (err) {

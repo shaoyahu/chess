@@ -19,9 +19,9 @@ import {
 } from '../src/lib/engine/analysis';
 import {
   DIFFICULTY_ORDER,
+  DIFFICULTY_REF_ELO,
   DIFFICULTY_TUNING,
   refEloOf,
-  skillLevelToRefElo,
 } from '../src/lib/engine/difficulty';
 import { EnginePool, createEnginePool } from '../src/server/engine-pool';
 import { perft, perftDivide, verifyIncrementalHash } from '../src/lib/engine/search';
@@ -131,26 +131,27 @@ describe('analyzePosition', () => {
     });
   });
 
-  it('五档的技能档 / 时间预算 / 参考分都严格递增（阶梯不会写歪）', () => {
-    const skills = DIFFICULTY_ORDER.map((d) => DIFFICULTY_TUNING[d].skill);
+  it('五档的搜索深度 / 时间预算 / 参考分都严格递增（阶梯不会写歪）', () => {
+    const depths = DIFFICULTY_ORDER.map((d) => DIFFICULTY_TUNING[d].depth);
     const times = DIFFICULTY_ORDER.map((d) => DIFFICULTY_TUNING[d].timeMs);
     const elos = DIFFICULTY_ORDER.map((d) => refEloOf(d));
     const increasing = (xs: number[]): boolean => xs.every((v, i) => i === 0 || v > xs[i - 1]!);
-    expect(increasing(skills)).toBe(true);
+    expect(increasing(depths)).toBe(true);
     expect(increasing(times)).toBe(true);
     expect(increasing(elos)).toBe(true);
   });
 
-  it('参考分就是 Stockfish 公开刻度（不是另抄的一张表）', () => {
-    expect(skillLevelToRefElo(0)).toBe(1320);
-    expect(skillLevelToRefElo(3)).toBe(1729);
-    expect(skillLevelToRefElo(16)).toBe(3099);
-    // 界面上显示的分数必须等于从技能档算出来的那个
-    expect(refEloOf('newbie')).toBe(skillLevelToRefElo(DIFFICULTY_TUNING.newbie.skill));
+  it('参考分来自实测表（DIFFICULTY_REF_ELO），界面上显示的就是那张表', () => {
+    // 不再抄 Stockfish 公开刻度 —— 公开刻度是 60s+0.6s、默认线程下标定的，
+    // 抄它必然跟真实棋力对不上（实测过：抄刻度时「入门」实际有 ≈2000 分）。
+    for (const d of DIFFICULTY_ORDER) {
+      expect(refEloOf(d)).toBe(DIFFICULTY_REF_ELO[d]);
+    }
   });
 
-  it('最弱档贴着 Stockfish 的官方下限（Skill Level 0），没有第二套限强机制', () => {
-    expect(DIFFICULTY_TUNING.newbie.skill).toBe(0);
+  it('最弱档是全表最浅的深度（难度轴只有一个：搜索深度）', () => {
+    const depths = DIFFICULTY_ORDER.map((d) => DIFFICULTY_TUNING[d].depth);
+    expect(DIFFICULTY_TUNING.newbie.depth).toBe(Math.min(...depths));
   });
 
   it('能给出搜索统计信息（深度 / 节点数 / 耗时）', () => {
