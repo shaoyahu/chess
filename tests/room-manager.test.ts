@@ -682,6 +682,94 @@ describe('悔棋', () => {
 });
 
 /* ------------------------------------------------------------------ */
+/* 人机局「撤回」（ai.undo → undoAiMove）                              */
+/* ------------------------------------------------------------------ */
+
+describe('人机局撤回', () => {
+  /**
+   * 傻瓜杀：玩家执白，AI 执黑用 Qh4# 把玩家将死。
+   * 1. f3 e5 2. g4 Qh4#
+   */
+  function setupFoolsMate(rm: RoomManager, room: RoomInternal): void {
+    rm.setupVsAI(room, alice, 'w');
+    rm.submitMove(room, alice, { from: 'f2', to: 'f3' });
+    rm.submitAiMove(room, { from: 'e7', to: 'e5' });
+    rm.submitMove(room, alice, { from: 'g2', to: 'g4' });
+    rm.submitAiMove(room, { from: 'd8', to: 'h4' });
+  }
+
+  it('被 AI 将死之后能撤回：撤两步回到被将死之前，轮回到玩家', () => {
+    const rm = new RoomManager(() => 0);
+    const room = rm.createRoom();
+    setupFoolsMate(rm, room);
+    // 先确认真的被将死了
+    expect(room.status).toBe('finished');
+    expect(room.result).toEqual({ winner: 'b', reason: 'checkmate' });
+    expect(room.moves).toHaveLength(4);
+    expect(room.clock.running).toBe(false); // 终局停表
+
+    const beforeUndo = room.clock.wMs;
+    const res = rm.undoAiMove(room, 'w');
+    expect(res.ok).toBe(true);
+    expect(res.ok && res.undone).toBe(2); // 玩家的 g4 + AI 的 Qh4#
+    expect(room.moves).toHaveLength(2);
+    expect(room.fen.split(' ')[1]).toBe('w'); // 轮回到玩家（白方）重走
+    expect(room.status).toBe('playing');
+    expect(room.result).toBeUndefined();
+    expect(room.inCheck).toBe(false);
+    // 棋钟不回退：时间只减不增，撤回后重新开始走（不是把表拨回去）
+    expect(room.clock.wMs).toBeLessThanOrEqual(beforeUndo);
+    expect(room.clock.running).toBe(true);
+    // g2 兵回到原位、h4 上的黑后不见了 —— 回到 1.f3 e5 之后的局面
+    expect(room.game.get('g2')).toEqual({ type: 'p', color: 'w' });
+    expect(room.game.get('h4')).toBeUndefined();
+    // 回到进行中之后玩家真的还能换一步走
+    expect(rm.submitMove(room, alice, { from: 'e2', to: 'e4' }).ok).toBe(true);
+  });
+
+  it('玩家把 AI 将死了也能撤回（只撤玩家自己那一步），回到玩家重走', () => {
+    const rm = new RoomManager(() => 0);
+    const room = rm.createRoom();
+    rm.setupVsAI(room, alice, 'w');
+    // 学者杀：1.e4 e5 2.Bc4 Nc6 3.Qh5 Nf6 4.Qxf7#
+    rm.submitMove(room, alice, { from: 'e2', to: 'e4' });
+    rm.submitAiMove(room, { from: 'e7', to: 'e5' });
+    rm.submitMove(room, alice, { from: 'f1', to: 'c4' });
+    rm.submitAiMove(room, { from: 'b8', to: 'c6' });
+    rm.submitMove(room, alice, { from: 'd1', to: 'h5' });
+    rm.submitAiMove(room, { from: 'g8', to: 'f6' });
+    rm.submitMove(room, alice, { from: 'h5', to: 'f7' });
+    expect(room.status).toBe('finished');
+    expect(room.result).toEqual({ winner: 'w', reason: 'checkmate' });
+
+    const res = rm.undoAiMove(room, 'w');
+    expect(res.ok).toBe(true);
+    expect(res.ok && res.undone).toBe(1);
+    expect(room.moves).toHaveLength(6);
+    expect(room.status).toBe('playing');
+    expect(room.result).toBeUndefined();
+    expect(room.fen.split(' ')[1]).toBe('w');
+  });
+
+  it('终局是认输 → 不能撤回（人的决定，撤一步改不了）', () => {
+    const rm = new RoomManager(() => 0);
+    const room = rm.createRoom();
+    rm.setupVsAI(room, alice, 'w');
+    rm.submitMove(room, alice, { from: 'f2', to: 'f3' });
+    rm.submitAiMove(room, { from: 'e7', to: 'e5' });
+    rm.resign(room, alice);
+    expect(room.status).toBe('finished');
+    expect(room.result?.reason).toBe('resign');
+
+    const res = rm.undoAiMove(room, 'w');
+    expect(res.ok).toBe(false);
+    expect(room.moves).toHaveLength(2);
+    expect(room.status).toBe('finished');
+    expect(room.result?.reason).toBe('resign');
+  });
+});
+
+/* ------------------------------------------------------------------ */
 /* 请求超时 = 自动拒绝                                                 */
 /* ------------------------------------------------------------------ */
 

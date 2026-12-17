@@ -794,12 +794,15 @@ export default function RoomPage() {
   const isAiGame = Boolean(roomState?.seats.w?.isAI || roomState?.seats.b?.isAI);
 
   /**
-   * 「撤回」能不能点：局里**还有棋**就能撤。
+   * 「撤回」能不能点：局里**还有棋**、且对局还在下（或终局是棋盘规则判出来的）就能撤。
    *
    * 玩家的手都撤完之后还能再撤一次 —— 那一次把 AI 的开局也撤掉，回到初始局面。
    * 一手棋都没有的时候（刚开局、AI 还没走）就没得撤了。
+   *
+   * 终局（被 AI 将死 / 逼和等规则终局）也能撤 —— 与真人局悔棋同一条规矩
+   * （认输 / 和棋 / 超时是人的决定，撤一步改不了它）。
    */
-  const canUndo = (roomState?.moves.length ?? 0) > 0;
+  const canUndo = (roomState?.moves.length ?? 0) > 0 && endAllowsTakeback;
 
   /**
    * 舞台布局判定：宽屏（左右分列）/ 窄屏（上下堆叠）。
@@ -1265,6 +1268,27 @@ export default function RoomPage() {
   const whiteSeat = roomState.seats.w;
   const blackSeat = roomState.seats.b;
 
+  /**
+   * 人机局的「撤回」按钮 —— 进行中和规则终局（被将死等）共用同一个。
+   *
+   * 终局里也摆它：被 AI 将死之后点一下，回到被将死之前（玩家自己上一步之前）重走。
+   */
+  const aiUndoButton = isAiGame ? (
+    <button
+      className="btn small"
+      onClick={() => send({ t: 'ai.undo' })}
+      disabled={!canUndo}
+      title={
+        canUndo
+          ? '撤回你上一步走的棋（可以一直点，一路撤回到开局）'
+          : '还没有可以撤回的棋'
+      }
+    >
+      <Undo2 size={15} aria-hidden="true" />
+      撤回
+    </button>
+  ) : null;
+
   /** 玩家行：棋子图标 + 名字 + 剩余时间（+「再来一局」） */
   const renderPlayer = (color: Color) => {
     const seat = color === 'w' ? whiteSeat : blackSeat;
@@ -1724,19 +1748,7 @@ export default function RoomPage() {
                      * 撤回是**单方面**的：一步一手棋，可以一直点，一路撤回到开局。
                      */}
                     {isAiGame ? (
-                      <button
-                        className="btn small"
-                        onClick={() => send({ t: 'ai.undo' })}
-                        disabled={!canUndo}
-                        title={
-                          canUndo
-                            ? '撤回你上一步走的棋（可以一直点，一路撤回到开局）'
-                            : '还没有可以撤回的棋'
-                        }
-                      >
-                        <Undo2 size={15} aria-hidden="true" />
-                        撤回
-                      </button>
+                      aiUndoButton
                     ) : (
                       <>
                         <button className="btn small" onClick={() => send({ t: 'draw.offer' })}>
@@ -1821,6 +1833,12 @@ export default function RoomPage() {
                 */}
                 {myColor && !isSpectator && roomState.status === 'finished' && (
                   <>
+                    {/*
+                     * **人机终局也能撤回**：被 AI 将死之后点「撤回」，
+                     * 回到被将死之前（玩家上一步之前）看看有没有别的走法。
+                     * 只有棋盘规则判出来的终局才有这个按钮（认输 / 和棋 / 超时没有）。
+                     */}
+                    {isAiGame && canUndo && aiUndoButton}
                     {/*
                      * **终局也能悔棋**（2026-11-20 拍板）——
                      * 自己那一步把对方将死/逼和了，照样能撤回那一步。

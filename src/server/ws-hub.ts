@@ -680,10 +680,11 @@ export class WsHub {
       this.send(client, { t: 'toast', kind: 'error', message: '这局不是人机对局' });
       return;
     }
-    if (room.status !== 'playing') {
-      this.send(client, { t: 'toast', kind: 'error', message: '对局不在进行中' });
-      return;
-    }
+    /*
+     * 结束状态的判定交给 `undoAiMove`（和真人局悔棋共用 `isRuleEnd`）：
+     * 规则终局（被将死等）能撤，认输 / 和棋 / 超时不能撤。
+     * 不在这里另写一份 —— 两处各判一次迟早会漂移。
+     */
     const result = this.rooms.undoAiMove(room, seat.color);
     if (!result.ok) {
       this.send(client, { t: 'toast', kind: 'error', message: result.message });

@@ -1270,6 +1270,9 @@ export class RoomManager {
    *     玩家的手都撤完之后，再点一次就把 AI 的开局也撤掉 → 回到初始局面，
    *     AI 会重新走第一步。
    *   - **棋钟不回退**（和「悔棋」同一条规矩）：时间照走，撤回者重新开始计时。
+   *   - **规则终局也能撤**（和真人局悔棋同一条规矩）：被 AI 将死 / 逼和等
+   *     是棋盘上的事实，撤掉导致它的那一步，终局就撤销了（回到被将死之前重走）。
+   *     认输 / 和棋 / 超时 / 弃权是人的决定，撤一步改不了它。
    *
    * @param humanColor 玩家执的颜色（撤回的是**他**走的那一步）
    */
@@ -1277,6 +1280,10 @@ export class RoomManager {
     room: RoomInternal,
     humanColor: Color,
   ): { ok: true; undone: number } | { ok: false; message: string } {
+    // 终局：只有「棋盘规则」判出来的终局能撤（与 offerTakeback 共用 isRuleEnd）
+    if (room.status !== 'playing' && !isRuleEnd(room.result?.reason)) {
+      return { ok: false, message: '对局已经结束，不能撤回' };
+    }
     // 玩家最后走的那一步
     let idx = -1;
     for (let i = room.moves.length - 1; i >= 0; i -= 1) {
@@ -1306,17 +1313,28 @@ export class RoomManager {
       undone += 1;
     }
     room.fen = room.game.fen();
-    // 锁定的结果（超时判负）不清 —— 撤回不动棋钟，超时那笔账也不该被抹掉
-    if (!room.resultLocked) room.result = undefined;
     room.drawOffer = undefined;
     room.drawDeadline = undefined;
     room.takebackOffer = undefined;
     room.rematchVotes = [];
     room.updatedAt = Date.now();
 
+    /*
+     * 撤掉的可能正是造成终局的那一步 → 终局撤销，对局回到进行中。
+     *
+     * 锁定的结果（超时判负）不清 —— 撤回不动棋钟，超时那笔账也不该被抹掉。
+     */
     const status = statusOf(room.fen, room.game);
     room.inCheck = status.inCheck;
-    this.syncClockRunning(room);
+    if (status.over && status.result) {
+      room.status = 'finished';
+      if (!room.resultLocked) room.result = status.result;
+      room.clock.running = false;
+    } else {
+      room.status = 'playing';
+      if (!room.resultLocked) room.result = undefined;
+      this.syncClockRunning(room);
+    }
     return { ok: true, undone };
   }
 

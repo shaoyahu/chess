@@ -574,6 +574,50 @@ describe('人机对局', () => {
     expect(replied.t).toBe('room');
     player.close();
   });
+
+  it('被 AI 将死（终局）之后发 ai.undo → 撤回两步、回到进行中且轮到玩家', async () => {
+    const player = new TestClient();
+    await player.connect();
+    await player.hello('人机玩家');
+
+    player.send({ t: 'room.create', timeControl: '10+0', withAI: true, color: 'w' });
+    const opened = await player.waitFor((m) => m.t === 'room' && m.state.status === 'playing');
+    expect(opened.t).toBe('room');
+    if (opened.t !== 'room') return;
+    const code = opened.state.code;
+
+    // 直接摆出「玩家（白）被 AI（黑）用傻瓜杀将死」的终局：
+    // 绕开 ws-hub 的 AI 排期，走房间管理器把四步走完（不广播）。
+    const room = hub.roomManager.getRoom(code);
+    expect(room).toBeDefined();
+    if (!room) return;
+    const human = { userId: room.seats.w!.userId, name: room.seats.w!.name };
+    expect(room.seats.b?.isAI).toBe(true);
+    expect(hub.roomManager.submitMove(room, human, { from: 'f2', to: 'f3' }).ok).toBe(true);
+    expect(hub.roomManager.submitAiMove(room, { from: 'e7', to: 'e5' }).ok).toBe(true);
+    expect(hub.roomManager.submitMove(room, human, { from: 'g2', to: 'g4' }).ok).toBe(true);
+    expect(hub.roomManager.submitAiMove(room, { from: 'd8', to: 'h4' }).ok).toBe(true);
+    expect(room.status).toBe('finished');
+    expect(room.result).toEqual({ winner: 'b', reason: 'checkmate' });
+    expect(room.moves).toHaveLength(4);
+
+    // 终局状态下点「撤回」—— ws-hub 必须放行，不能再拿「对局不在进行中」挡回去
+    player.send({ t: 'ai.undo' });
+    const undone = await player.waitFor(
+      (m) =>
+        m.t === 'room' &&
+        m.state.code === code &&
+        m.state.status === 'playing' &&
+        m.state.moves.length === 2,
+      5000,
+    );
+    expect(undone.t).toBe('room');
+    if (undone.t !== 'room') return;
+    expect(undone.state.result).toBeUndefined();
+    expect(undone.state.fen.split(' ')[1]).toBe('w');
+    expect(undone.state.moves.map((m) => m.san)).toEqual(['f3', 'e5']);
+    player.close();
+  });
 });
 
 /**

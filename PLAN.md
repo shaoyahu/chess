@@ -4262,11 +4262,70 @@ Out of memory: Killed process 354044 (node) total-vm:33149772kB,
 | `verify:stockfish` S10 | `auto` 确实走了 Stockfish —— **引擎自报后端**，不靠深度/节点数猜 |
 | `mutate:stockfish` | 深度没下发 / 难度表写反 / 时间预算写反 / 参考分表改坏 / 辅助下棋也限深度 / 打开 `UCI_LimitStrength` … |
 
+### AR. 人机局被 AI 将死之后也能撤回（用户 2026-12-17 反馈）
+
+> 用户原话：「与人机对战的时候被人机将死了，这个时候也要有撤回按钮，
+> 这样就可以回到被将死的上一步看看是否有其他走法了」。
+
+#### AR.1 规则拆解：哪些终局能撤，哪些不能
+
+沿用真人局悔棋的**同一条规矩**（`src/lib/takeback.ts` 的 `isRuleEnd`），不另设一套判据：
+
+| 终局来源 | 能撤回？ | 为什么 |
+| --- | --- | --- |
+| 将死 / 逼和 / 子力不足 / 五十回合 / 三次重复（**棋盘规则判的**） | **能** | 撤掉导致终局的那一步，终局就撤销了 → 回到被将死之前重走 |
+| 认输 / 双方同意和棋 / 超时 / 弃权（**人的决定**） | **不能** | 撤一步改不了人的决定 |
+
+- **允许的是全部规则终局，不只是将死** —— 与真人局 `offerTakeback` / `canOfferTakeback` 完全一致，
+  不按「被将死」单独开例外。
+- **棋钟照走不回退**（沿用既有规则）。
+- 撤回一步撤的是「**玩家自己上一步 + AI 的应手**」：被 AI 将死后点一下，
+  回到玩家上一步之前、轮到玩家重走（不是只撤 AI 将死的那一步）。
+
+#### AR.2 代码改动
+
+| 位置 | 改动 |
+| --- | --- |
+| `src/server/room-manager.ts` `undoAiMove` | 顶部加终局守卫：`room.status !== 'playing' && !isRuleEnd(room.result?.reason)` → 拒绝。撤回后用 `statusOf` 重算：`status.over` 则留在 `finished`（保留/更新结果）；否则 `status='playing'`、非锁定清 `result`、`syncClockRunning`。修复了原本撤回后 `status` 不回 `playing` 的问题 |
+| `src/server/ws-hub.ts` `handleAiUndo` | 删除 `if (room.status !== 'playing')` 拦截，终局判定统一收口到 `undoAiMove`（两处各判一次迟早会漂移） |
+| `src/app/room/[code]/page.tsx` | `canUndo` = `moves.length > 0 && endAllowsTakeback`；抽出 `aiUndoButton` 复用；`finished` 分支新增 `{isAiGame && canUndo && aiUndoButton}` → 规则终局显示「撤回 / 复盘」；认输 / 双方同意和棋等非规则终局只显示「复盘」；超时不是终局（那局还在下，不出现复盘） |
+
+#### AR.3 门禁 `verify:ai-undo`（AU1~AU4）
+
+浏览器门禁自己起隔离的 dev 服务（构建目录 `.next-gate-ai-undo`、临时存档目录、端口隔离，
+不碰真仓库存档）。**将死不是摆出来的**：种子是一局进行中的人机局（1.f3 e5 后轮到白方），
+浏览器真走 g2→g4，AI 真应 Qh4# 将死。
+
+| 条目 | 判据 |
+| --- | --- |
+| AU1 | 被 AI 将死时终局 HUD 有**可点的「撤回」按钮**，结果卡显示「黑方胜利 · 将死」 |
+| AU2 | 点「撤回」→ 结果卡消失、状态回到「你执白 · 轮到你走」、棋谱退回到 `f3 e5`、lastmove 高亮回到 `e7→e5` |
+| AU3 | 撤回之后**真的能换一步走**：走 e2→e4，棋谱第二行白方是 `e4`（服务端收下并广播） |
+| AU4 | 认输终局**没有**「撤回」按钮（只有「复盘」）—— 规则终局才给 |
+
+截图：`artifacts/ai-undo/01-checkmate.png`、`02-after-undo.png`、`03-resign.png`。
+
+#### AR.4 变异测试 `mutate:ai-undo`（6/6 抓到）
+
+| 变异 | 期望门禁命中 |
+| --- | --- |
+| M1 服务端又挡住规则终局（被将死后撤回被拒） | 单测 |
+| M2 撤回之后房间状态没回到 `playing` | 单测 / E2E |
+| M3 ws-hub 又加回「对局不在进行中」的拦截 | 浏览器 AU2 |
+| M4 终局里不渲染「撤回」按钮 | 浏览器 AU1 |
+| M5 认输终局也冒出「撤回」按钮（不再只给规则终局） | 浏览器 AU4 |
+| M6 撤回少撤了玩家那一步（只撤 AI 的应手） | 单测 |
+
+6/6 全部命中（退出码 1 且 ❌ 期望门禁命中），`finally` 逐字节还原源码。
+另新增单测 3 条（`tests/room-manager.test.ts`「人机局撤回」）+ E2E 1 条
+（`tests/e2e-websocket.test.ts`「被 AI 将死（终局）之后发 ai.undo」），全量 **501** 条测试通过。
+单测同时断言**棋钟不回退**：终局停表后撤回 → `clock.running` 恢复为 `true`、剩余时间不增（照常扣掉等待那段）。
+
 ### 复现方式
 
 ```bash
 npm ci                  # 按 lockfile 精确安装
-npm run verify          # 门禁：typecheck + 494 个测试 + 许可证审计 + 配色对比度 + 引擎战术门禁 16 条 + Stockfish 门禁 41 条
+npm run verify          # 门禁：typecheck + 501 个测试 + 许可证审计 + 配色对比度 + 引擎战术门禁 16 条 + Stockfish 门禁 41 条
 npm run build           # 生产构建
 npm start               # 生产模式，监听 0.0.0.0:3000
 
@@ -4401,4 +4460,9 @@ npm run mutate:stockfish # 变异测试 16/16：确认 Stockfish 门禁真能抓
 # 难度标定（离线，需要本机有原生 Stockfish；把五档的棋力阶梯实测出来）
 npm run calibrate:difficulty # 相邻两档各打 10 局 → 弱档得分率 → Elo 差；顺带打印各档参数与参考分
                               # 快跑：npm run calibrate:difficulty -- --games=4
+
+# 人机局被将死之后也能撤回（AR 段新增，需本机 Chromium；自己起隔离服务端，不依赖外部服务）
+npm run verify:ai-undo # 4 条（AU1~AU4）：被 AI 将死 → 终局有可点的「撤回」/ 点撤回回到被将死之前（轮到你走）/
+                       # 撤回后能换一步走（e2→e4 服务端收下）/ 认输终局没有「撤回」按钮
+npm run mutate:ai-undo # 变异测试 6/6：确认人机撤回门禁真能抓到回退（--dry 只查目标串，--filter=片段 只跑某几条）
 ```

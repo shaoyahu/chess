@@ -43,7 +43,8 @@
     ".next-gate-arrow/types/**/*.ts",
     ".next-gate-replay/types/**/*.ts",
     ".next-check-import/types/**/*.ts",
-    ".next-gate-import/types/**/*.ts"
+    ".next-gate-import/types/**/*.ts",
+    ".next-gate-ai-undo/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"
