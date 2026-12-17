@@ -872,6 +872,18 @@ WS-only 模式不加载 Next.js，`git pull` + 重启即可。
 > 满血技能档 19→20 的修补。那一轮的 `Skill Level` 机制**当天就被实测推翻了**
 > （弱化幅度取决于时间预算，「入门」实际有 ≈2000 分），见 PLAN.md 的 AQ 段。
 
+**最近一次更新（2026-12-17，人机局被 AI 将死后也能撤回）**：
+提交 `68cbb00` → 推 `origin/main` → `vercel --prod`（别名 `https://lan-chess.vercel.app`）
+→ 服务器 `git pull --ff-only` + `systemctl restart lan-chess-ws`。
+
+⚠️ **这次必须重启**：改动在 `src/server/room-manager.ts`（`undoAiMove` 放行规则终局）与
+`src/server/ws-hub.ts`（`handleAiUndo` 不再用 `status !== 'playing'` 拦截）——
+只换页面的话按钮会出现，但点了服务端仍按旧逻辑回「对局不在进行中」。
+WS 协议字段没变，变的是服务端判定逻辑，所以同样要重启。
+
+上线核验：Vercel 生产页 `200`；生产 `wss://<WS 域名>/ws` 握手 `hello → session + lobby`；
+服务器 `lan-chess-ws` active，启动日志从存档恢复 18 个房间 / 2 条会话，余内存约 590MB。
+
 ### 17.9 装证书时踩的坑：acme.sh v3 的短参数不能用
 
 acme.sh **v3.1.3** 上，webroot 模式的短参数 `-w` 会被误解析：
